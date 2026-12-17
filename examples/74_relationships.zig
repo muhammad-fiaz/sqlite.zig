@@ -17,47 +17,50 @@ const Message = sqlite.table("rel_messages", struct { id: i64, sender_id: i64, r
 const Profile = sqlite.table("rel_profiles", struct { id: i64, user_id: i64, bio: []const u8 });
 
 pub fn main() !void {
-    var db = try sqlite.open(std.heap.page_allocator, "example_74.db");
-    defer db.close();
+    var ioInstance: std.Io.Threaded = .init(std.heap.page_allocator, .{});
+    defer ioInstance.deinit();
+    const io = ioInstance.io();
+    var db = try sqlite.open(std.heap.page_allocator, io, "example_74.db");
+    defer db.close(io) catch unreachable;
 
     // Self-reference, scoped form: deleting a manager NULLs direct reports.
-    try db.createTable(Employee, .{
+    try db.createTable(io, Employee, .{
         .overWrite = true,
         .primaryKey = .id,
         .foreignKeys = &.{.{ .column = .manager_id, .references = .id, .onDelete = .setNull }},
     });
-    var ceo = try db.from(Employee).insert(.{ .id = 1, .manager_id = null });
+    var ceo = try db.from(Employee).insert(io, .{ .id = 1, .manager_id = null });
     ceo.deinit();
-    var dev = try db.from(Employee).insert(.{ .id = 2, .manager_id = 1 });
+    var dev = try db.from(Employee).insert(io, .{ .id = 2, .manager_id = 1 });
     dev.deinit();
     const emp = db.from(Employee);
-    var delMgr = try emp.where(Employee.id.eq(1)).delete().execute();
+    var delMgr = try emp.where(Employee.id.eq(1)).delete().execute(io);
     delMgr.deinit();
-    var orphan = try db.from(Employee).select(Employee.all()).fetchOne();
+    var orphan = try db.from(Employee).select(Employee.all()).fetchOne(io);
     defer db.from(Employee).freeRow(&orphan);
     std.debug.assert(orphan.manager_id == null);
     std.debug.print("74 self reference: manager delete nulled reports\n", .{});
 
     // Self-reference, explicit form: resolves to the same native metadata.
-    try db.createTable(Audit, .{
+    try db.createTable(io, Audit, .{
         .overWrite = true,
         .primaryKey = Audit.id,
         .foreignKeys = &.{.{ .column = Audit.prev_id, .references = Audit.id, .onDelete = .cascade }},
     });
-    var a1 = try db.from(Audit).insert(.{ .id = 1, .prev_id = null });
+    var a1 = try db.from(Audit).insert(io, .{ .id = 1, .prev_id = null });
     a1.deinit();
-    var a2 = try db.from(Audit).insert(.{ .id = 2, .prev_id = 1 });
+    var a2 = try db.from(Audit).insert(io, .{ .id = 2, .prev_id = 1 });
     a2.deinit();
-    var delA1 = try db.from(Audit).where(Audit.id.eq(1)).delete().execute();
+    var delA1 = try db.from(Audit).where(Audit.id.eq(1)).delete().execute(io);
     delA1.deinit();
-    var auditLeft = try db.from(Audit).selectAll().fetch();
+    var auditLeft = try db.from(Audit).selectAll().fetch(io);
     defer auditLeft.deinit();
     std.debug.assert(auditLeft.count() == 0);
     std.debug.print("74 explicit self reference: cascade removed the chain\n", .{});
 
     // Two independent FKs to one table keep separate actions.
-    try db.createTable(RUser, .{ .overWrite = true, .primaryKey = RUser.id });
-    try db.createTable(Message, .{
+    try db.createTable(io, RUser, .{ .overWrite = true, .primaryKey = RUser.id });
+    try db.createTable(io, Message, .{
         .overWrite = true,
         .primaryKey = Message.id,
         .foreignKeys = &.{
@@ -65,29 +68,29 @@ pub fn main() !void {
             .{ .column = Message.receiver_id, .references = RUser.id, .onDelete = .restrict },
         },
     });
-    var ua = try db.from(RUser).insert(.{ .id = 10, .name = "ann" });
+    var ua = try db.from(RUser).insert(io, .{ .id = 10, .name = "ann" });
     ua.deinit();
-    var ub = try db.from(RUser).insert(.{ .id = 20, .name = "bob" });
+    var ub = try db.from(RUser).insert(io, .{ .id = 20, .name = "bob" });
     ub.deinit();
-    var mm = try db.from(Message).insert(.{ .id = 1, .sender_id = 10, .receiver_id = 20 });
+    var mm = try db.from(Message).insert(io, .{ .id = 1, .sender_id = 10, .receiver_id = 20 });
     mm.deinit();
-    var ds = try db.from(RUser).where(RUser.id.eq(10)).delete().execute();
+    var ds = try db.from(RUser).where(RUser.id.eq(10)).delete().execute(io);
     ds.deinit();
-    var gone = try db.from(Message).selectAll().fetch();
+    var gone = try db.from(Message).selectAll().fetch(io);
     defer gone.deinit();
     std.debug.assert(gone.count() == 0);
     std.debug.print("74 multi FK: sender cascade removed the message\n", .{});
 
     // One-to-one: unique FK rejects the second profile, join reads both.
-    try db.createTable(Profile, .{
+    try db.createTable(io, Profile, .{
         .overWrite = true,
         .primaryKey = Profile.id,
         .unique = &.{Profile.user_id},
         .foreignKeys = &.{.{ .column = Profile.user_id, .references = RUser.id, .onDelete = .cascade }},
     });
-    var p1 = try db.from(Profile).insert(.{ .id = 1, .user_id = 20, .bio = "hi" });
+    var p1 = try db.from(Profile).insert(io, .{ .id = 1, .user_id = 20, .bio = "hi" });
     p1.deinit();
-    var joined = try db.from(RUser).join(Profile, .inner, RUser.id.eq(Profile.user_id)).select(.{ RUser.name, Profile.bio }).fetch();
+    var joined = try db.from(RUser).join(Profile, .inner, RUser.id.eq(Profile.user_id)).select(.{ RUser.name, Profile.bio }).fetch(io);
     defer joined.deinit();
     std.debug.assert(joined.count() == 1);
     std.debug.print("74 one-to-one: join reads user plus profile\n", .{});

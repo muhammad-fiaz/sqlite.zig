@@ -27,9 +27,9 @@ pub const Transaction = struct {
     /// Commits and disarms the guard. Fails with `NotInTransaction` when the
     /// guard already completed; a failed commit keeps `active` true so the
     /// caller can still roll back.
-    pub fn commit(self: *Transaction) !void {
+    pub fn commit(self: *Transaction, io: std.Io) !void {
         if (!self.active) return error.NotInTransaction;
-        try self.connection.commit();
+        try self.connection.commit(io);
         self.active = false;
     }
     /// Rolls back and disarms the guard. Same double-use rule as `commit`.
@@ -52,32 +52,34 @@ pub const Transaction = struct {
 };
 
 test "transaction wrapper commits a connection transaction" {
+    const io = std.testing.io;
     const path = "sqlite_zig_txn_test.db";
-    std.Io.Dir.cwd().deleteFile(std.testing.io, path) catch {};
-    defer std.Io.Dir.cwd().deleteFile(std.testing.io, path) catch {};
-    var db = try Connection.open(std.testing.allocator, path);
-    defer db.close();
+    std.Io.Dir.cwd().deleteFile(io, path) catch {};
+    defer std.Io.Dir.cwd().deleteFile(io, path) catch {};
+    var db = try Connection.open(std.testing.allocator, io, path);
+    defer db.close(io) catch unreachable;
     var transaction = try Transaction.begin(db);
-    try transaction.commit();
+    try transaction.commit(io);
 }
 
 test "transaction guard rolls back and rejects double completion" {
+    const io = std.testing.io;
     const path = "sqlite_zig_txn_guard_test.db";
-    std.Io.Dir.cwd().deleteFile(std.testing.io, path) catch {};
-    defer std.Io.Dir.cwd().deleteFile(std.testing.io, path) catch {};
-    var db = try Connection.open(std.testing.allocator, path);
-    defer db.close();
+    std.Io.Dir.cwd().deleteFile(io, path) catch {};
+    defer std.Io.Dir.cwd().deleteFile(io, path) catch {};
+    var db = try Connection.open(std.testing.allocator, io, path);
+    defer db.close(io) catch unreachable;
     // Normal: rollback disarms the guard; reuse fails closed locally.
     var first = try Transaction.begin(db);
     try std.testing.expect(first.active);
     try first.rollback();
     try std.testing.expect(!first.active);
     try std.testing.expectError(error.NotInTransaction, first.rollback());
-    try std.testing.expectError(error.NotInTransaction, first.commit());
+    try std.testing.expectError(error.NotInTransaction, first.commit(io));
     // Normal: commit path behaves the same.
     var second = try Transaction.begin(db);
-    try second.commit();
-    try std.testing.expectError(error.NotInTransaction, second.commit());
+    try second.commit(io);
+    try std.testing.expectError(error.NotInTransaction, second.commit(io));
     // Error: nesting a second transaction while one is open is refused by
     // the connection layer (guard construction propagates it).
     var outer = try Transaction.begin(db);
@@ -86,11 +88,12 @@ test "transaction guard rolls back and rejects double completion" {
 }
 
 test "transaction guard rolls back on scope exit" {
+    const io = std.testing.io;
     const path = "sqlite_zig_txn_scope_test.db";
-    std.Io.Dir.cwd().deleteFile(std.testing.io, path) catch {};
-    defer std.Io.Dir.cwd().deleteFile(std.testing.io, path) catch {};
-    var db = try Connection.open(std.testing.allocator, path);
-    defer db.close();
+    std.Io.Dir.cwd().deleteFile(io, path) catch {};
+    defer std.Io.Dir.cwd().deleteFile(io, path) catch {};
+    var db = try Connection.open(std.testing.allocator, io, path);
+    defer db.close(io) catch unreachable;
     // Dropping an active guard (deinit without commit/rollback) rolls the
     // connection back: no transaction stays open, and the guard disarms.
     var leaked = try Transaction.begin(db);
@@ -100,7 +103,7 @@ test "transaction guard rolls back on scope exit" {
     try std.testing.expect(!db.transactionActive);
     // deinit after explicit completion is a safe no-op.
     var done = try Transaction.begin(db);
-    try done.commit();
+    try done.commit(io);
     done.deinit();
     try std.testing.expect(!db.transactionActive);
 }

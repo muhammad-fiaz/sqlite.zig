@@ -158,10 +158,10 @@ jobs:
           sudo apt-get update
           case "${{ matrix.target }}" in
             aarch64-linux*)
-              sudo apt-get install -y qemu-user-static
+              sudo apt-get install -y qemu-user-binfmt
               ;;
             arm-linux-*)
-              sudo apt-get install -y qemu-user-static
+              sudo apt-get install -y qemu-user-binfmt
               ;;
           esac
 

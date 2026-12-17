@@ -177,57 +177,57 @@ pub const DynamicTable = struct {
     }
 
     /// INSERT one runtime row struct; returns an owned `Result` (caller deinits).
-    pub fn insert(self: Self, row: anytype) !DynamicResult {
-        return self.qb().insert(row);
+    pub fn insert(self: Self, io: std.Io, row: anytype) !DynamicResult {
+        return self.qb().insert(io, row);
     }
     /// INSERT OR IGNORE variant.
-    pub fn insertOrIgnore(self: Self, row: anytype) !DynamicResult {
-        return self.qb().insertOrIgnore(row);
+    pub fn insertOrIgnore(self: Self, io: std.Io, row: anytype) !DynamicResult {
+        return self.qb().insertOrIgnore(io, row);
     }
     /// INSERT OR REPLACE variant.
-    pub fn insertOrReplace(self: Self, row: anytype) !DynamicResult {
-        return self.qb().insertOrReplace(row);
+    pub fn insertOrReplace(self: Self, io: std.Io, row: anytype) !DynamicResult {
+        return self.qb().insertOrReplace(io, row);
     }
     /// INSERT OR ABORT variant.
-    pub fn insertOrAbort(self: Self, row: anytype) !DynamicResult {
-        return self.qb().insertOrAbort(row);
+    pub fn insertOrAbort(self: Self, io: std.Io, row: anytype) !DynamicResult {
+        return self.qb().insertOrAbort(io, row);
     }
     /// INSERT OR FAIL variant.
-    pub fn insertOrFail(self: Self, row: anytype) !DynamicResult {
-        return self.qb().insertOrFail(row);
+    pub fn insertOrFail(self: Self, io: std.Io, row: anytype) !DynamicResult {
+        return self.qb().insertOrFail(io, row);
     }
     /// INSERT OR ROLLBACK variant.
-    pub fn insertOrRollback(self: Self, row: anytype) !DynamicResult {
-        return self.qb().insertOrRollback(row);
+    pub fn insertOrRollback(self: Self, io: std.Io, row: anytype) !DynamicResult {
+        return self.qb().insertOrRollback(io, row);
     }
     /// INSERT ... SELECT pass-through; returns an owned `Result`.
-    pub fn insertSelect(self: Self, source: anytype) !DynamicResult {
-        return self.qb().insertSelect(source);
+    pub fn insertSelect(self: Self, io: std.Io, source: anytype) !DynamicResult {
+        return self.qb().insertSelect(io, source);
     }
     /// INSERT ... SELECT OR IGNORE variant.
-    pub fn insertSelectOrIgnore(self: Self, source: anytype) !DynamicResult {
-        return self.qb().insertSelectOrIgnore(source);
+    pub fn insertSelectOrIgnore(self: Self, io: std.Io, source: anytype) !DynamicResult {
+        return self.qb().insertSelectOrIgnore(io, source);
     }
     /// INSERT ... SELECT OR REPLACE variant.
-    pub fn insertSelectOrReplace(self: Self, source: anytype) !DynamicResult {
-        return self.qb().insertSelectOrReplace(source);
+    pub fn insertSelectOrReplace(self: Self, io: std.Io, source: anytype) !DynamicResult {
+        return self.qb().insertSelectOrReplace(io, source);
     }
     /// INSERT ... SELECT OR ABORT variant.
-    pub fn insertSelectOrAbort(self: Self, source: anytype) !DynamicResult {
-        return self.qb().insertSelectOrAbort(source);
+    pub fn insertSelectOrAbort(self: Self, io: std.Io, source: anytype) !DynamicResult {
+        return self.qb().insertSelectOrAbort(io, source);
     }
     /// INSERT ... SELECT OR FAIL variant.
-    pub fn insertSelectOrFail(self: Self, source: anytype) !DynamicResult {
-        return self.qb().insertSelectOrFail(source);
+    pub fn insertSelectOrFail(self: Self, io: std.Io, source: anytype) !DynamicResult {
+        return self.qb().insertSelectOrFail(io, source);
     }
     /// INSERT ... SELECT OR ROLLBACK variant.
-    pub fn insertSelectOrRollback(self: Self, source: anytype) !DynamicResult {
-        return self.qb().insertSelectOrRollback(source);
+    pub fn insertSelectOrRollback(self: Self, io: std.Io, source: anytype) !DynamicResult {
+        return self.qb().insertSelectOrRollback(io, source);
     }
 
     /// INSERT FROM another table with a destination=source mapping struct.
-    pub fn insertFrom(self: Self, source: anytype, mapping: anytype) !DynamicResult {
-        return self.qb().insertFrom(source, mapping);
+    pub fn insertFrom(self: Self, io: std.Io, source: anytype, mapping: anytype) !DynamicResult {
+        return self.qb().insertFrom(io, source, mapping);
     }
 
     /// Begin an UPDATE mutation; chain `.where(...).execute()`.
