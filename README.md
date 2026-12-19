@@ -15,9 +15,8 @@
 <img src="https://img.shields.io/badge/platforms-linux%20%7C%20windows%20%7C%20macos-blue" alt="Supported Platforms">
 <a href="https://github.com/muhammad-fiaz/sqlite.zig/actions/workflows/github-code-scanning/codeql"><img src="https://github.com/muhammad-fiaz/sqlite.zig/actions/workflows/github-code-scanning/codeql/badge.svg" alt="CodeQL"></a>
 <a href="https://github.com/muhammad-fiaz/sqlite.zig/releases/latest"><img src="https://img.shields.io/github/v/release/muhammad-fiaz/sqlite.zig?label=Latest%20Release&style=flat-square" alt="Latest Release"></a>
-<a href="https://pay.muhammadfiaz.com"><img src="https://img.shields.io/badge/Sponsor-pay.muhammadfiaz.com-ff69b4?style=flat&logo=heart" alt="Sponsor"></a>
-<a href="https://github.com/sponsors/muhammad-fiaz"><img src="https://img.shields.io/badge/Sponsor-GitHub-pink?style=social&logo=github" alt="GitHub Sponsors"></a>
 <a href="https://hits.sh/muhammad-fiaz/sqlite.zig/"><img src="https://hits.sh/muhammad-fiaz/sqlite.zig.svg?label=Visitors&extraCount=0&color=green" alt="Repo Visitors"></a>
+<a href="https://github.com/sponsors/muhammad-fiaz"><img src="https://img.shields.io/badge/GitHub%20Sponsors-Sponsor-181717?logo=github" alt="GitHub Sponsors"></a>
 
 <p><em>A fully native, zero-dependency SQLite-compatible database engine written entirely in Zig.</em></p>
 
@@ -35,7 +34,7 @@
 > Due to ongoing development, limited documentation is available at [muhammad-fiaz.github.io/sqlite.zig](https://muhammad-fiaz.github.io/sqlite.zig/). You can also generate it locally with `zig build docs`.
 
 > [!TIP]
-> If you build with sqlite.zig, make sure to give it a star. ⭐
+> If you build with sqlite.zig, make sure to give it a star.
 
 > [!WARNING]
 > This project is in **early, active development**. Core engine components are being implemented tier by tier. Expect missing features, incomplete SQL coverage, and breaking changes between commits.
@@ -48,25 +47,25 @@
 <details>
 <summary><strong>Related Projects</strong> (click to expand)</summary>
 
-- **CUDA / GPU computing** — For GPU acceleration and CUDA support, check out [cuda.zig](https://github.com/muhammad-fiaz/cuda.zig).
-- **Environment variables** — For `.env` file parsing and environment configuration, check out [env.zig](https://github.com/muhammad-fiaz/env.zig).
-- **TUI** — For terminal user interfaces, check out [tui.zig](https://github.com/muhammad-fiaz/tui.zig).
-- **ZON file format** — For ZON parsing and serialization, check out [zon.zig](https://github.com/muhammad-fiaz/zon.zig).
-- **Spinners / loading / progress bars** — For terminal loading indicators and progress bars, check out [loaders.zig](https://github.com/muhammad-fiaz/loaders.zig).
-- **MCP** — For Model Context Protocol support, check out [mcp.zig](https://github.com/muhammad-fiaz/mcp.zig).
-- **Argument parsing** — For command-line argument parsing, check out [args.zig](https://github.com/muhammad-fiaz/args.zig).
-- **HTTP client / server** — For HTTP client and server functionality, check out [httpx.zig](https://github.com/muhammad-fiaz/httpx.zig).
-- **API framework** — For building APIs, check out [api.zig](https://github.com/muhammad-fiaz/api.zig).
-- **Web framework** — For web application development, check out [zix](https://github.com/muhammad-fiaz/zix).
-- **Archive / compression** — For archive handling and compression, check out [archive.zig](https://github.com/muhammad-fiaz/archive.zig).
-- **Compression file formats** — For compression-oriented file format support, check out [zigx](https://github.com/muhammad-fiaz/zigx).
-- **File downloading** — For downloading files, check out [downloader.zig](https://github.com/muhammad-fiaz/downloader.zig).
-- **Update checker / auto-updater** — For application update checking and automatic updates, check out [updater.zig](https://github.com/muhammad-fiaz/updater.zig).
-- **Numerical computing** — For numerical and scientific computing, check out [num.zig](https://github.com/muhammad-fiaz/num.zig).
-- **Logging** — For structured and application logging, check out [logly.zig](https://github.com/muhammad-fiaz/logly.zig).
-- **Data validation / serialization** — For data validation and serialization, check out [zigantic](https://github.com/muhammad-fiaz/zigantic).
-- **Build tooling** — For advanced Zig build tooling, check out [buildx.zig](https://github.com/muhammad-fiaz/buildx.zig).
-- **Tree-sitter** — For Tree-sitter parsing and syntax-tree support, check out [tree-sitter.zig](https://github.com/muhammad-fiaz/tree-sitter.zig).
+- **CUDA / GPU computing** - For GPU acceleration and CUDA support, check out [cuda.zig](https://github.com/muhammad-fiaz/cuda.zig).
+- **Environment variables** - For `.env` file parsing and environment configuration, check out [env.zig](https://github.com/muhammad-fiaz/env.zig).
+- **TUI** - For terminal user interfaces, check out [tui.zig](https://github.com/muhammad-fiaz/tui.zig).
+- **ZON file format** - For ZON parsing and serialization, check out [zon.zig](https://github.com/muhammad-fiaz/zon.zig).
+- **Spinners / loading / progress bars** - For terminal loading indicators and progress bars, check out [loaders.zig](https://github.com/muhammad-fiaz/loaders.zig).
+- **MCP** - For Model Context Protocol support, check out [mcp.zig](https://github.com/muhammad-fiaz/mcp.zig).
+- **Argument parsing** - For command-line argument parsing, check out [args.zig](https://github.com/muhammad-fiaz/args.zig).
+- **HTTP client / server** - For HTTP client and server functionality, check out [httpx.zig](https://github.com/muhammad-fiaz/httpx.zig).
+- **API framework** - For building APIs, check out [api.zig](https://github.com/muhammad-fiaz/api.zig).
+- **Web framework** - For web application development, check out [zix](https://github.com/muhammad-fiaz/zix).
+- **Archive / compression** - For archive handling and compression, check out [archive.zig](https://github.com/muhammad-fiaz/archive.zig).
+- **Compression file formats** - For compression-oriented file format support, check out [zigx](https://github.com/muhammad-fiaz/zigx).
+- **File downloading** - For downloading files, check out [downloader.zig](https://github.com/muhammad-fiaz/downloader.zig).
+- **Update checker / auto-updater** - For application update checking and automatic updates, check out [updater.zig](https://github.com/muhammad-fiaz/updater.zig).
+- **Numerical computing** - For numerical and scientific computing, check out [num.zig](https://github.com/muhammad-fiaz/num.zig).
+- **Logging** - For structured and application logging, check out [logly.zig](https://github.com/muhammad-fiaz/logly.zig).
+- **Data validation / serialization** - For data validation and serialization, check out [zigantic](https://github.com/muhammad-fiaz/zigantic).
+- **Build tooling** - For advanced Zig build tooling, check out [buildx.zig](https://github.com/muhammad-fiaz/buildx.zig).
+- **Tree-sitter** - For Tree-sitter parsing and syntax-tree support, check out [tree-sitter.zig](https://github.com/muhammad-fiaz/tree-sitter.zig).
 
 </details>
 
@@ -168,10 +167,10 @@ Add the dependency to your `build.zig.zon` file.
 
 ```zig
 .dependencies = .{
-    .sqlite = .{
-        .url = "https://github.com/muhammad-fiaz/sqlite.zig/archive/refs/heads/main.tar.gz",
-        .hash = "...", // Run `zig fetch --save <url>` to generate the hash.
-    },
+ .sqlite = .{
+ .url = "https://github.com/muhammad-fiaz/sqlite.zig/archive/refs/heads/main.tar.gz",
+ .hash = "...", // Run `zig fetch --save <url>` to generate the hash.
+ },
 },
 ```
 
@@ -189,9 +188,9 @@ To use a local checkout from another project, add a path dependency to your `bui
 
 ```zig
 .dependencies = .{
-    .sqlite = .{
-        .path = "../sqlite.zig",
-    },
+ .sqlite = .{
+ .path = "../sqlite.zig",
+ },
 },
 ```
 
@@ -201,8 +200,8 @@ After adding the dependency, import the module in your `build.zig`:
 
 ```zig
 const sqliteDep = b.dependency("sqlite", .{
-    .target = target,
-    .optimize = optimize,
+ .target = target,
+ .optimize = optimize,
 });
 exe.root_module.addImport("sqlite", sqliteDep.module("sqlite"));
 ```
@@ -218,20 +217,20 @@ const sqlite = @import("sqlite");
 const User = sqlite.table("users", struct { id: i64, name: []const u8 });
 
 pub fn main() !void {
-    var db = try sqlite.open(std.heap.page_allocator, "my_database.db");
-    defer db.close();
+ var db = try sqlite.open(std.heap.page_allocator, "my_database.db");
+ defer db.close();
 
-    try db.createTable(User, .{});
+ try db.createTable(User, .{});
 
-    var inserted = try db.from(User).insert(.{ .id = 1, .name = "Alice" });
-    inserted.deinit();
+ var inserted = try db.from(User).insert(.{ .id = 1, .name = "Alice" });
+ inserted.deinit();
 
-    var result = try db.from(User).fetch();
-    defer result.deinit();
+ var result = try db.from(User).fetch();
+ defer result.deinit();
 
-    for (result.rows) |row| {
-        std.debug.print("User: id={d}, name={s}\n", .{ row.id, row.name });
-    }
+ for (result.rows) |row| {
+ std.debug.print("User: id={d}, name={s}\n", .{ row.id, row.name });
+ }
 }
 ```
 
@@ -245,27 +244,27 @@ const User = sqlite.table("users", struct { id: i64, name: []const u8 });
 const Order = sqlite.table("orders", struct { id: i64, user_id: i64, amount: i64 });
 
 pub fn main() !void {
-    var db = try sqlite.open(std.heap.page_allocator, "shop.db");
-    defer db.close();
+ var db = try sqlite.open(std.heap.page_allocator, "shop.db");
+ defer db.close();
 
-    try db.createTable(User, .{});
-    try db.createTable(Order, .{});
+ try db.createTable(User, .{});
+ try db.createTable(Order, .{});
 
-    // Transaction with rollback safety
-    try db.begin();
-    var order = try db.from(Order).insert(.{ .id = 1, .user_id = 1, .amount = 100 });
-    order.deinit();
-    try db.commit();
+ // Transaction with rollback safety
+ try db.begin();
+ var order = try db.from(Order).insert(.{ .id = 1, .user_id = 1, .amount = 100 });
+ order.deinit();
+ try db.commit();
 
-    // Typed JOIN query
-    var joined = try db.from(User)
-        .innerJoin(Order, User.id.eq(Order.user_id))
-        .selectAll()
-        .distinct()
-        .fetch();
-    defer joined.deinit();
+ // Typed JOIN query
+ var joined = try db.from(User)
+ .innerJoin(Order, User.id.eq(Order.user_id))
+ .selectAll()
+ .distinct()
+ .fetch();
+ defer joined.deinit();
 
-    std.debug.print("Found {d} rows\n", .{joined.count()});
+ std.debug.print("Found {d} rows\n", .{joined.count()});
 }
 ```
 
@@ -280,22 +279,22 @@ defer rows.deinit();
 // For existing databases, legacy schemas, and ad-hoc queries.
 const users = db.table("users");
 var dyn = try db.from(users)
-    .select(.{ users.column("id"), users.column("name") })
-    .where(users.column("age").gte(18))
-    .orderBy(users.column("name").asc())
-    .fetch();
+ .select(.{ users.column("id"), users.column("name") })
+ .where(users.column("age").gte(18))
+ .orderBy(users.column("name").asc())
+ .fetch();
 defer dyn.deinit();
 
 // Typed DSL: Zig structs, compile-time columns, typed rows.
 const User = sqlite.table("users", struct { id: i64, name: []const u8, age: i64 });
 try db.schema(User).validate();
 var typed = try db.from(User)
-    .where(User.age.gte(18))
-    .orderBy(User.name.asc())
-    .fetch();
+ .where(User.age.gte(18))
+ .orderBy(User.name.asc())
+ .fetch();
 defer typed.deinit();
 for (typed.rows) |user| {
-    std.debug.print("{d} {s} {d}\n", .{ user.id, user.name, user.age });
+ std.debug.print("{d} {s} {d}\n", .{ user.id, user.name, user.age });
 }
 ```
 
@@ -316,8 +315,8 @@ reference resolved with SQLite name-resolution rules; ambiguous references
 are an error, never a silent pick. Typed columns are `User.id`;
 `User.all()` is the typed `table.*` operation and `selectAll()` is the
 `SELECT *` operation on any query; both build the same native projection
-node. Schema columns are always fields — even a column literally named
-`all` stays usable as `User.all` — while operations are always calls.
+node. Schema columns are always fields - even a column literally named
+`all` stays usable as `User.all` - while operations are always calls.
 
 ### Raw SQL
 
@@ -326,19 +325,19 @@ const std = @import("std");
 const sqlite = @import("sqlite");
 
 pub fn main() !void {
-    var db = try sqlite.open(std.heap.page_allocator, "raw.db");
-    defer db.close();
+ var db = try sqlite.open(std.heap.page_allocator, "raw.db");
+ defer db.close();
 
-    var result = try db.exec("CREATE TABLE IF NOT EXISTS items (id INTEGER PRIMARY KEY, name TEXT);");
-    result.deinit();
+ var result = try db.exec("CREATE TABLE IF NOT EXISTS items (id INTEGER PRIMARY KEY, name TEXT);");
+ result.deinit();
 
-    result = try db.exec("INSERT INTO items VALUES (1, 'Widget');");
-    result.deinit();
+ result = try db.exec("INSERT INTO items VALUES (1, 'Widget');");
+ result.deinit();
 
-    var rows = try db.exec("SELECT * FROM items WHERE id = 1;");
-    defer rows.deinit();
+ var rows = try db.exec("SELECT * FROM items WHERE id = 1;");
+ defer rows.deinit();
 
-    std.debug.print("Row count: {d}\n", .{rows.count()});
+ std.debug.print("Row count: {d}\n", .{rows.count()});
 }
 ```
 
@@ -383,3 +382,6 @@ Issues and pull requests are welcome. Please check open issues before starting l
 
 MIT License - Copyright (c) 2026 Muhammad Fiaz
 
+## Support
+
+If this project helps you, support its development through [GitHub Sponsors](https://github.com/sponsors/muhammad-fiaz).
