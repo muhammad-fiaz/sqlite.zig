@@ -13,7 +13,6 @@ docs/.vitepress/cache/
 *.sqlite-wal
 *.sqlite-shm
 
-.vscode/
 .idea/
 
 *.log
@@ -23,3 +22,5 @@ docs/.vitepress/cache/
 Thumbs.db
 Desktop.ini
 /sqlite
+config.bat
+node_modules
