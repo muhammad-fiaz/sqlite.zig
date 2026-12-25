@@ -30,13 +30,14 @@ pub const Runner = struct {
 
     /// Create `_zig_migrations` if missing and add `name`/`checksum` columns
     /// to databases created by older versions. Idempotent; no rows touched.
-    fn ensureHistoryTable(connection: *Connection) !void {
+    fn ensureHistoryTable(io: std.Io, connection: *Connection) !void {
         var create = try connection.exec(
+            io,
             "CREATE TABLE IF NOT EXISTS _zig_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL DEFAULT '', checksum TEXT NOT NULL DEFAULT '');",
         );
         create.deinit();
         // Upgrade databases created by older versions that only had `version`.
-        var probe = try connection.exec("SELECT * FROM _zig_migrations LIMIT 0;");
+        var probe = try connection.exec(io, "SELECT * FROM _zig_migrations LIMIT 0;");
         defer probe.deinit();
         var hasName = false;
         var hasChecksum = false;
@@ -45,19 +46,19 @@ pub const Runner = struct {
             if (std.ascii.eqlIgnoreCase(c, "checksum")) hasChecksum = true;
         }
         if (!hasName) {
-            var alter = try connection.exec("ALTER TABLE _zig_migrations ADD COLUMN name TEXT NOT NULL DEFAULT '';");
+            var alter = try connection.exec(io, "ALTER TABLE _zig_migrations ADD COLUMN name TEXT NOT NULL DEFAULT '';");
             alter.deinit();
         }
         if (!hasChecksum) {
-            var alter = try connection.exec("ALTER TABLE _zig_migrations ADD COLUMN checksum TEXT NOT NULL DEFAULT '';");
+            var alter = try connection.exec(io, "ALTER TABLE _zig_migrations ADD COLUMN checksum TEXT NOT NULL DEFAULT '';");
             alter.deinit();
         }
     }
 
     /// Load history rows ordered by version. `name` strings are owned dupes;
     /// the caller frees each plus the slice. Malformed version cells fail.
-    fn loadApplied(self: Runner, connection: *Connection) ![]Applied {
-        var result = try connection.exec("SELECT version, name, checksum FROM _zig_migrations ORDER BY version;");
+    fn loadApplied(self: Runner, io: std.Io, connection: *Connection) ![]Applied {
+        var result = try connection.exec(io, "SELECT version, name, checksum FROM _zig_migrations ORDER BY version;");
         defer result.deinit();
         const out = try self.allocator.alloc(Applied, result.rows.len);
         errdefer self.allocator.free(out);
@@ -129,34 +130,34 @@ pub const Runner = struct {
 
     /// Record one applied migration via bound parameters (names never touch
     /// SQL text, so quoting is a non-issue). Caller owns transaction scope.
-    fn recordApplied(self: Runner, connection: *Connection, version: u32, name: []const u8, sumHex: []const u8) !void {
+    fn recordApplied(self: Runner, io: std.Io, connection: *Connection, version: u32, name: []const u8, sumHex: []const u8) !void {
         _ = self;
         var stmt = try connection.prepare("INSERT INTO _zig_migrations (version, name, checksum) VALUES (?, ?, ?);");
         defer stmt.finalize();
         try stmt.bind(1, version);
         try stmt.bind(2, name);
         try stmt.bind(3, sumHex);
-        try stmt.step();
+        try stmt.step(io);
     }
 
     /// Backfill a legacy history row (pre-checksum era) via bound parameters.
-    fn backfillApplied(self: Runner, connection: *Connection, version: u32, name: []const u8, sumHex: []const u8) !void {
+    fn backfillApplied(self: Runner, io: std.Io, connection: *Connection, version: u32, name: []const u8, sumHex: []const u8) !void {
         _ = self;
         var stmt = try connection.prepare("UPDATE _zig_migrations SET name = ?, checksum = ? WHERE version = ?;");
         defer stmt.finalize();
         try stmt.bind(1, name);
         try stmt.bind(2, sumHex);
         try stmt.bind(3, version);
-        try stmt.step();
+        try stmt.step(io);
     }
 
     /// Delete one history row via a bound version (rollback path).
-    fn deleteApplied(self: Runner, connection: *Connection, version: u32) !void {
+    fn deleteApplied(self: Runner, io: std.Io, connection: *Connection, version: u32) !void {
         _ = self;
         var stmt = try connection.prepare("DELETE FROM _zig_migrations WHERE version = ?;");
         defer stmt.finalize();
         try stmt.bind(1, version);
-        try stmt.step();
+        try stmt.step(io);
     }
 
     /// True when the script's first real keyword is VACUUM (comments and
@@ -186,7 +187,7 @@ pub const Runner = struct {
     }
 
     /// Applies one migration plus its history row; VACUUM runs unwrapped.
-    fn applyOne(self: Runner, connection: *Connection, m: Migration) !void {
+    fn applyOne(self: Runner, io: std.Io, connection: *Connection, m: Migration) !void {
         const sum = m.checksum();
         const sumText = try self.checksumText(sum);
         defer self.allocator.free(sumText);
@@ -214,9 +215,9 @@ pub const Runner = struct {
             }
             if (std.mem.trim(u8, m.upSql[start..], " \t\r\n").len != 0) count += 1;
             if (count != 1) return error.InvalidSql;
-            var body = try connection.exec(m.upSql);
+            var body = try connection.exec(io, m.upSql);
             body.deinit();
-            try self.recordApplied(connection, m.version, m.name, sumText);
+            try self.recordApplied(io, connection, m.version, m.name, sumText);
             return;
         }
         const wasActive = connection.transactionActive;
@@ -224,20 +225,20 @@ pub const Runner = struct {
         errdefer {
             if (!wasActive) connection.rollback() catch {};
         }
-        var body = try connection.exec(m.upSql);
+        var body = try connection.exec(io, m.upSql);
         body.deinit();
         // History advances only after the body succeeded.
-        try self.recordApplied(connection, m.version, m.name, sumText);
-        if (!wasActive) try connection.commit();
+        try self.recordApplied(io, connection, m.version, m.name, sumText);
+        if (!wasActive) try connection.commit(io);
     }
 
     /// Apply all pending migrations in order; returns the highest version.
     /// Validates history first and backfills legacy rows.
-    pub fn apply(self: Runner, connection: *Connection) !u32 {
-        try ensureHistoryTable(connection);
+    pub fn apply(self: Runner, io: std.Io, connection: *Connection) !u32 {
+        try ensureHistoryTable(io, connection);
         const sorted = try self.sortedMigrations();
         defer self.allocator.free(sorted);
-        const applied = try self.loadApplied(connection);
+        const applied = try self.loadApplied(io, connection);
         defer {
             for (applied) |a| self.allocator.free(a.name);
             self.allocator.free(applied);
@@ -253,7 +254,7 @@ pub const Runner = struct {
                 if (a.name.len != 0 and !std.mem.eql(u8, a.name, def.name)) return error.ModifiedMigration;
                 const sumText = try self.checksumText(def.checksum());
                 defer self.allocator.free(sumText);
-                try self.backfillApplied(connection, def.version, def.name, sumText);
+                try self.backfillApplied(io, connection, def.version, def.name, sumText);
             }
         }
 
@@ -278,7 +279,7 @@ pub const Runner = struct {
             // Never apply a migration below the history peak that was not
             // previously applied (reordered set).
             if (m.version < top) return error.MissingMigration;
-            try self.applyOne(connection, m);
+            try self.applyOne(io, connection, m);
             top = @max(top, m.version);
         }
         return top;
@@ -288,11 +289,11 @@ pub const Runner = struct {
     /// delete its history row atomically. Returns the rolled-back version.
     /// Fails `NoMigrationsApplied` when empty, `NoDownMigration` when the def
     /// has no down SQL, and `ModifiedMigration` on checksum drift.
-    pub fn rollback(self: Runner, connection: *Connection) !u32 {
-        try ensureHistoryTable(connection);
+    pub fn rollback(self: Runner, io: std.Io, connection: *Connection) !u32 {
+        try ensureHistoryTable(io, connection);
         const sorted = try self.sortedMigrations();
         defer self.allocator.free(sorted);
-        const applied = try self.loadApplied(connection);
+        const applied = try self.loadApplied(io, connection);
         defer {
             for (applied) |a| self.allocator.free(a.name);
             self.allocator.free(applied);
@@ -311,126 +312,131 @@ pub const Runner = struct {
         errdefer {
             if (!wasActive) connection.rollback() catch {};
         }
-        var body = try connection.exec(def.downSql);
+        var body = try connection.exec(io, def.downSql);
         body.deinit();
-        try self.deleteApplied(connection, def.version);
-        if (!wasActive) try connection.commit();
+        try self.deleteApplied(io, connection, def.version);
+        if (!wasActive) try connection.commit(io);
         return def.version;
     }
 };
 
 test "migration runner records applied versions and rolls back once" {
+    const io = std.testing.io;
     const path = "sqlite_zig_migration_runner_test.db";
-    std.Io.Dir.cwd().deleteFile(std.testing.io, path) catch {};
-    defer std.Io.Dir.cwd().deleteFile(std.testing.io, path) catch {};
-    var db = try Connection.open(std.testing.allocator, path);
-    defer db.close();
+    std.Io.Dir.cwd().deleteFile(io, path) catch {};
+    defer std.Io.Dir.cwd().deleteFile(io, path) catch {};
+    var db = try Connection.open(std.testing.allocator, io, path);
+    defer db.close(io) catch unreachable;
     const migrations = [_]Migration{
         .{ .version = 1, .name = "create items", .upSql = "CREATE TABLE migrated_items (id INTEGER);", .downSql = "DROP TABLE migrated_items;" },
     };
     const runner = Runner.init(std.testing.allocator, &migrations);
-    try std.testing.expectEqual(@as(u32, 1), try runner.apply(db));
-    try std.testing.expectEqual(@as(u32, 1), try runner.apply(db));
-    try std.testing.expectEqual(@as(u32, 1), try runner.rollback(db));
-    try std.testing.expectError(error.UnknownTable, db.exec("SELECT * FROM migrated_items;"));
+    try std.testing.expectEqual(@as(u32, 1), try runner.apply(io, db));
+    try std.testing.expectEqual(@as(u32, 1), try runner.apply(io, db));
+    try std.testing.expectEqual(@as(u32, 1), try runner.rollback(io, db));
+    try std.testing.expectError(error.UnknownTable, db.exec(io, "SELECT * FROM migrated_items;"));
 }
 
 test "migration runner rejects duplicates gaps and edits" {
+    const io = std.testing.io;
     const path = "sqlite_zig_migration_order_test.db";
-    std.Io.Dir.cwd().deleteFile(std.testing.io, path) catch {};
-    defer std.Io.Dir.cwd().deleteFile(std.testing.io, path) catch {};
-    var db = try Connection.open(std.testing.allocator, path);
-    defer db.close();
+    std.Io.Dir.cwd().deleteFile(io, path) catch {};
+    defer std.Io.Dir.cwd().deleteFile(io, path) catch {};
+    var db = try Connection.open(std.testing.allocator, io, path);
+    defer db.close(io) catch unreachable;
 
     const dupes = [_]Migration{
         .{ .version = 1, .name = "a", .upSql = "CREATE TABLE dup_a (id INTEGER);" },
         .{ .version = 1, .name = "b", .upSql = "CREATE TABLE dup_b (id INTEGER);" },
     };
-    try std.testing.expectError(error.DuplicateMigration, (Runner.init(std.testing.allocator, &dupes)).apply(db));
+    try std.testing.expectError(error.DuplicateMigration, (Runner.init(std.testing.allocator, &dupes)).apply(io, db));
 
     const first = [_]Migration{
         .{ .version = 1, .name = "one", .upSql = "CREATE TABLE gap_one (id INTEGER);" },
     };
-    try std.testing.expectEqual(@as(u32, 1), try (Runner.init(std.testing.allocator, &first)).apply(db));
+    try std.testing.expectEqual(@as(u32, 1), try (Runner.init(std.testing.allocator, &first)).apply(io, db));
 
     // History peaks at 1; a set starting at 3 skips 2.
     const gapped = [_]Migration{
         .{ .version = 3, .name = "three", .upSql = "CREATE TABLE gap_three (id INTEGER);" },
     };
-    try std.testing.expectError(error.MissingMigration, (Runner.init(std.testing.allocator, &gapped)).apply(db));
+    try std.testing.expectError(error.MissingMigration, (Runner.init(std.testing.allocator, &gapped)).apply(io, db));
 
     // Editing an applied migration is detected via the checksum.
     const edited = [_]Migration{
         .{ .version = 1, .name = "one", .upSql = "CREATE TABLE gap_one (id TEXT);" },
     };
-    try std.testing.expectError(error.ModifiedMigration, (Runner.init(std.testing.allocator, &edited)).apply(db));
+    try std.testing.expectError(error.ModifiedMigration, (Runner.init(std.testing.allocator, &edited)).apply(io, db));
 
     // Rollback without an explicit down migration is refused.
     const noDown = [_]Migration{
         .{ .version = 1, .name = "one", .upSql = "CREATE TABLE gap_one (id INTEGER);" },
     };
-    try std.testing.expectError(error.NoDownMigration, (Runner.init(std.testing.allocator, &noDown)).rollback(db));
+    try std.testing.expectError(error.NoDownMigration, (Runner.init(std.testing.allocator, &noDown)).rollback(io, db));
 }
 
 test "failed migration leaves history and schema unchanged" {
+    const io = std.testing.io;
     const path = "sqlite_zig_migration_failure_test.db";
-    std.Io.Dir.cwd().deleteFile(std.testing.io, path) catch {};
-    defer std.Io.Dir.cwd().deleteFile(std.testing.io, path) catch {};
-    var db = try Connection.open(std.testing.allocator, path);
-    defer db.close();
+    std.Io.Dir.cwd().deleteFile(io, path) catch {};
+    defer std.Io.Dir.cwd().deleteFile(io, path) catch {};
+    var db = try Connection.open(std.testing.allocator, io, path);
+    defer db.close(io) catch unreachable;
     const migrations = [_]Migration{
         .{ .version = 1, .name = "good", .upSql = "CREATE TABLE mig_ok (id INTEGER);" },
         .{ .version = 2, .name = "bad", .upSql = "CREATE TABLE mig_bad (id INTEGER); INVALID SQL HERE" },
     };
     const runner = Runner.init(std.testing.allocator, &migrations);
-    try std.testing.expectError(error.InvalidSql, runner.apply(db));
+    try std.testing.expectError(error.InvalidSql, runner.apply(io, db));
     // Version 1 committed, version 2 did not advance the history.
-    var history = try db.exec("SELECT version FROM _zig_migrations ORDER BY version;");
+    var history = try db.exec(io, "SELECT version FROM _zig_migrations ORDER BY version;");
     defer history.deinit();
     try std.testing.expectEqual(@as(usize, 1), history.count());
-    try std.testing.expectError(error.UnknownTable, db.exec("SELECT * FROM mig_bad;"));
+    try std.testing.expectError(error.UnknownTable, db.exec(io, "SELECT * FROM mig_bad;"));
     // Retrying after fixing the statement applies cleanly (idempotent).
     const fixed = [_]Migration{
         .{ .version = 1, .name = "good", .upSql = "CREATE TABLE mig_ok (id INTEGER);" },
         .{ .version = 2, .name = "bad", .upSql = "CREATE TABLE mig_bad (id INTEGER);" },
     };
-    try std.testing.expectEqual(@as(u32, 2), try (Runner.init(std.testing.allocator, &fixed)).apply(db));
+    try std.testing.expectEqual(@as(u32, 2), try (Runner.init(std.testing.allocator, &fixed)).apply(io, db));
 }
 
 test "migrations apply in version order regardless of input order" {
+    const io = std.testing.io;
     const path = "sqlite_zig_migration_sort_test.db";
-    std.Io.Dir.cwd().deleteFile(std.testing.io, path) catch {};
-    defer std.Io.Dir.cwd().deleteFile(std.testing.io, path) catch {};
-    var db = try Connection.open(std.testing.allocator, path);
-    defer db.close();
+    std.Io.Dir.cwd().deleteFile(io, path) catch {};
+    defer std.Io.Dir.cwd().deleteFile(io, path) catch {};
+    var db = try Connection.open(std.testing.allocator, io, path);
+    defer db.close(io) catch unreachable;
     const migrations = [_]Migration{
         .{ .version = 3, .name = "three", .upSql = "CREATE TABLE mig_s3 (id INTEGER);" },
         .{ .version = 1, .name = "one", .upSql = "CREATE TABLE mig_s1 (id INTEGER);" },
         .{ .version = 2, .name = "two", .upSql = "CREATE TABLE mig_s2 (id INTEGER);" },
     };
-    try std.testing.expectEqual(@as(u32, 3), try (Runner.init(std.testing.allocator, &migrations)).apply(db));
-    var history = try db.exec("SELECT version FROM _zig_migrations ORDER BY version;");
+    try std.testing.expectEqual(@as(u32, 3), try (Runner.init(std.testing.allocator, &migrations)).apply(io, db));
+    var history = try db.exec(io, "SELECT version FROM _zig_migrations ORDER BY version;");
     defer history.deinit();
     try std.testing.expectEqual(@as(usize, 3), history.count());
 }
 
 test "quoted migration names round-trip through history" {
+    const io = std.testing.io;
     const path = "sqlite_zig_migration_quote_test.db";
-    std.Io.Dir.cwd().deleteFile(std.testing.io, path) catch {};
-    defer std.Io.Dir.cwd().deleteFile(std.testing.io, path) catch {};
-    var db = try Connection.open(std.testing.allocator, path);
-    defer db.close();
+    std.Io.Dir.cwd().deleteFile(io, path) catch {};
+    defer std.Io.Dir.cwd().deleteFile(io, path) catch {};
+    var db = try Connection.open(std.testing.allocator, io, path);
+    defer db.close(io) catch unreachable;
     // A single quote in the name must not break the history INSERT (escaped
     // by doubling) nor trip the ModifiedMigration check on re-apply.
     const migrations = [_]Migration{
         .{ .version = 1, .name = "o'brien", .upSql = "CREATE TABLE mig_q (id INTEGER);", .downSql = "DROP TABLE mig_q;" },
     };
     const runner = Runner.init(std.testing.allocator, &migrations);
-    try std.testing.expectEqual(@as(u32, 1), try runner.apply(db));
-    try std.testing.expectEqual(@as(u32, 1), try runner.apply(db));
-    var names = try db.exec("SELECT name FROM _zig_migrations;");
+    try std.testing.expectEqual(@as(u32, 1), try runner.apply(io, db));
+    try std.testing.expectEqual(@as(u32, 1), try runner.apply(io, db));
+    var names = try db.exec(io, "SELECT name FROM _zig_migrations;");
     defer names.deinit();
     try std.testing.expectEqual(@as(usize, 1), names.count());
     try std.testing.expectEqualStrings("o'brien", names.rows[0][0].text);
-    try std.testing.expectEqual(@as(u32, 1), try runner.rollback(db));
+    try std.testing.expectEqual(@as(u32, 1), try runner.rollback(io, db));
 }

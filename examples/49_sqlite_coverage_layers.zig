@@ -9,11 +9,15 @@ const User = sqlite.table("coverage_users", struct {
 });
 
 pub fn main() !void {
-    var db = try sqlite.open(std.heap.page_allocator, "example_49.db");
+    var ioInstance: std.Io.Threaded = .init(std.heap.page_allocator, .{});
+    defer ioInstance.deinit();
+    const io = ioInstance.io();
+    var db = try sqlite.open(std.heap.page_allocator, io, "example_49.db");
     const t_db_coverage_users = db.table("coverage_users");
-    defer db.close();
+    defer db.close(io) catch unreachable;
 
     var setup = try db.exec(
+        io,
         "DROP TABLE IF EXISTS coverage_users; " ++
             "CREATE TABLE coverage_users (id INTEGER PRIMARY KEY, name TEXT NOT NULL, age INTEGER); " ++
             "INSERT INTO coverage_users VALUES (1, 'Alice', 30), (2, 'Bob', 17), (3, 'Carol', 42);",
@@ -21,6 +25,7 @@ pub fn main() !void {
     setup.deinit();
 
     var raw = try db.exec(
+        io,
         "SELECT name, age FROM coverage_users WHERE age >= 18 ORDER BY age DESC LIMIT 2;",
     );
     defer raw.deinit();
@@ -30,7 +35,7 @@ pub fn main() !void {
         .select(.{ t_db_coverage_users.column("id"), t_db_coverage_users.column("name") })
         .where(t_db_coverage_users.column("age").gte(18))
         .andWhere(t_db_coverage_users.column("name").glob("A*"))
-        .fetch();
+        .fetch(io);
     defer rawDsl.deinit();
     if (rawDsl.count() != 1) return error.UnexpectedResult;
 
@@ -38,21 +43,21 @@ pub fn main() !void {
         .selectAll()
         .where(t_db_coverage_users.column("name").like("Al%"))
         .andWhere(t_db_coverage_users.column("name").like("%ce"))
-        .fetch();
+        .fetch(io);
     defer text.deinit();
     if (text.count() != 1) return error.UnexpectedResult;
 
     var ranged = try t_db_coverage_users
         .selectAll()
         .where(t_db_coverage_users.column("age").between(18, 40))
-        .fetch();
+        .fetch(io);
     defer ranged.deinit();
     if (ranged.count() != 1) return error.UnexpectedResult;
 
     var typed = try db.from(User)
         .where(User.age.gte(18))
         .orderBy(User.id.asc())
-        .fetch();
+        .fetch(io);
     defer typed.deinit();
     if (typed.count() != 2) return error.UnexpectedResult;
 

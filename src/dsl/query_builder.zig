@@ -1093,35 +1093,35 @@ pub fn Builder(comptime Row: type, comptime Columns: type, comptime mapped: bool
             }
         }
 
-        pub fn insert(self: Self, row: anytype) !Result {
-            return self.insertWithMode(row, "");
+        pub fn insert(self: Self, io: std.Io, row: anytype) !Result {
+            return self.insertWithMode(io, row, "");
         }
 
-        pub fn insertOrIgnore(self: Self, row: anytype) !Result {
-            return self.insertWithMode(row, "OR IGNORE");
+        pub fn insertOrIgnore(self: Self, io: std.Io, row: anytype) !Result {
+            return self.insertWithMode(io, row, "OR IGNORE");
         }
 
-        pub fn insertOrReplace(self: Self, row: anytype) !Result {
-            return self.insertWithMode(row, "OR REPLACE");
+        pub fn insertOrReplace(self: Self, io: std.Io, row: anytype) !Result {
+            return self.insertWithMode(io, row, "OR REPLACE");
         }
 
-        pub fn insertOrAbort(self: Self, row: anytype) !Result {
-            return self.insertWithMode(row, "OR ABORT");
+        pub fn insertOrAbort(self: Self, io: std.Io, row: anytype) !Result {
+            return self.insertWithMode(io, row, "OR ABORT");
         }
 
-        pub fn insertOrFail(self: Self, row: anytype) !Result {
-            return self.insertWithMode(row, "OR FAIL");
+        pub fn insertOrFail(self: Self, io: std.Io, row: anytype) !Result {
+            return self.insertWithMode(io, row, "OR FAIL");
         }
 
-        pub fn insertOrRollback(self: Self, row: anytype) !Result {
-            return self.insertWithMode(row, "OR ROLLBACK");
+        pub fn insertOrRollback(self: Self, io: std.Io, row: anytype) !Result {
+            return self.insertWithMode(io, row, "OR ROLLBACK");
         }
 
-        pub fn insertSelect(self: Self, source: anytype) !Result {
-            return self.insertSelectWithMode(source, "");
+        pub fn insertSelect(self: Self, io: std.Io, source: anytype) !Result {
+            return self.insertSelectWithMode(io, source, "");
         }
 
-        pub fn insertFrom(self: Self, source: anytype, mapping: anytype) !Result {
+        pub fn insertFrom(self: Self, io: std.Io, source: anytype, mapping: anytype) !Result {
             const MappingType = @TypeOf(mapping);
             if (@typeInfo(MappingType) != .@"struct") @compileError("insertFrom mapping must be a struct of destination-field = source-column pairs");
             const mapFields = @typeInfo(MappingType).@"struct".fields;
@@ -1158,38 +1158,38 @@ pub fn Builder(comptime Row: type, comptime Columns: type, comptime mapped: bool
             if (isDynamicSource) {
                 var srcQuery = DynamicQuery.initRaw(self.allocator, self.connection, source.name, self.executeFn, self.compoundExecuteFn, self.derivedExecuteFn);
                 srcQuery.schema = source.schema;
-                return self.insertSelect(srcQuery.select(projs));
+                return self.insertSelect(io, srcQuery.select(projs));
             }
             var srcQuery = Query(SourceT).initRaw(self.allocator, self.connection, source.tableName, self.executeFn, self.compoundExecuteFn, self.derivedExecuteFn);
-            return self.insertSelect(srcQuery.select(projs));
+            return self.insertSelect(io, srcQuery.select(projs));
         }
 
-        pub fn insertSelectOrIgnore(self: Self, source: anytype) !Result {
-            return self.insertSelectWithMode(source, "OR IGNORE");
+        pub fn insertSelectOrIgnore(self: Self, io: std.Io, source: anytype) !Result {
+            return self.insertSelectWithMode(io, source, "OR IGNORE");
         }
 
-        pub fn insertSelectOrReplace(self: Self, source: anytype) !Result {
-            return self.insertSelectWithMode(source, "OR REPLACE");
+        pub fn insertSelectOrReplace(self: Self, io: std.Io, source: anytype) !Result {
+            return self.insertSelectWithMode(io, source, "OR REPLACE");
         }
 
-        pub fn insertSelectOrAbort(self: Self, source: anytype) !Result {
-            return self.insertSelectWithMode(source, "OR ABORT");
+        pub fn insertSelectOrAbort(self: Self, io: std.Io, source: anytype) !Result {
+            return self.insertSelectWithMode(io, source, "OR ABORT");
         }
 
-        pub fn insertSelectOrFail(self: Self, source: anytype) !Result {
-            return self.insertSelectWithMode(source, "OR FAIL");
+        pub fn insertSelectOrFail(self: Self, io: std.Io, source: anytype) !Result {
+            return self.insertSelectWithMode(io, source, "OR FAIL");
         }
 
-        pub fn insertSelectOrRollback(self: Self, source: anytype) !Result {
-            return self.insertSelectWithMode(source, "OR ROLLBACK");
+        pub fn insertSelectOrRollback(self: Self, io: std.Io, source: anytype) !Result {
+            return self.insertSelectWithMode(io, source, "OR ROLLBACK");
         }
 
-        fn insertSelectWithMode(self: Self, source: anytype, comptime mode: []const u8) !Result {
+        fn insertSelectWithMode(self: Self, io: std.Io, source: anytype, comptime mode: []const u8) !Result {
             const conflict: ast.ConflictPolicy = if (comptime std.mem.eql(u8, mode, "")) .none else if (comptime std.mem.eql(u8, mode, "OR IGNORE")) .ignore else if (comptime std.mem.eql(u8, mode, "OR REPLACE")) .replace else if (comptime std.mem.eql(u8, mode, "OR ABORT")) .abort else if (comptime std.mem.eql(u8, mode, "OR FAIL")) .fail else if (comptime std.mem.eql(u8, mode, "OR ROLLBACK")) .rollback else @compileError("unknown insert mode");
             const Source = @TypeOf(source);
             if (!@hasDecl(Source, "isMapped")) @compileError("insertSelect source must be a query builder from db.from(...)");
             if (Source.isMapped) @compileError("insertSelect source must return raw rows: project columns with .select(...)");
-            var data = try source.fetch();
+            var data = try source.fetch(io);
             defer data.deinit();
             if (data.columns.len == 0) return error.InvalidSql;
             var merged = std.ArrayList([]Value).empty;
@@ -1220,7 +1220,7 @@ pub fn Builder(comptime Row: type, comptime Columns: type, comptime mapped: bool
                 };
                 self.allocator.free(setVals);
                 defer built.deinit();
-                const one = try self.executeFn(self.connection, &built.stmt, &.{}, false);
+                const one = try self.executeFn(self.connection, io, &built.stmt, &.{}, false);
                 changes += one.changes;
                 if (!adoptedColumns) {
                     self.allocator.free(outColumns);
@@ -1313,7 +1313,7 @@ pub fn Builder(comptime Row: type, comptime Columns: type, comptime mapped: bool
         /// Each assign carries its own table identity, checked against this
         /// statement's table (real name or alias); omitted columns follow
         /// normal default semantics, exactly like partial row structs.
-        fn insertAssigns(self: Self, assigns: anytype, conflict: ast.ConflictPolicy) !Result {
+        fn insertAssigns(self: Self, io: std.Io, assigns: anytype, conflict: ast.ConflictPolicy) !Result {
             var names: [16][]const u8 = undefined;
             var vals: [16]dslExpr.SetValue = undefined;
             var count: usize = 0;
@@ -1350,16 +1350,16 @@ pub fn Builder(comptime Row: type, comptime Columns: type, comptime mapped: bool
             if (count == 0) return error.InvalidSql;
             var built = try astBuilder.buildInsert(self.allocator, self.table, self.schema, names[0..count], vals[0..count], conflict, self.returningCols[0..self.returningCount], self.cases[0..self.caseCount], .{});
             defer built.deinit();
-            return self.executeFn(self.connection, &built.stmt, &.{}, false);
+            return self.executeFn(self.connection, io, &built.stmt, &.{}, false);
         }
 
-        fn insertWithMode(self: Self, row: anytype, comptime mode: []const u8) !Result {
+        fn insertWithMode(self: Self, io: std.Io, row: anytype, comptime mode: []const u8) !Result {
             const conflict: ast.ConflictPolicy = if (comptime std.mem.eql(u8, mode, "")) .none else if (comptime std.mem.eql(u8, mode, "OR IGNORE")) .ignore else if (comptime std.mem.eql(u8, mode, "OR REPLACE")) .replace else if (comptime std.mem.eql(u8, mode, "OR ABORT")) .abort else if (comptime std.mem.eql(u8, mode, "OR FAIL")) .fail else if (comptime std.mem.eql(u8, mode, "OR ROLLBACK")) .rollback else @compileError("unknown insert mode");
             const RowType = @TypeOf(row);
-            if (comptime mutationMod.isAssignList(RowType)) return self.insertAssigns(row, conflict);
+            if (comptime mutationMod.isAssignList(RowType)) return self.insertAssigns(io, row, conflict);
             // Bare single assign (`insert(User.name.set("x"))`) behaves
             // like a one element tuple, mirroring select(.id).
-            if (comptime mutationMod.isAssignItem(RowType)) return self.insertAssigns(.{row}, conflict);
+            if (comptime mutationMod.isAssignItem(RowType)) return self.insertAssigns(io, .{row}, conflict);
             validateRow(RowType);
             if (Columns == void) {
                 const fields = @typeInfo(RowType).@"struct".fields;
@@ -1375,7 +1375,7 @@ pub fn Builder(comptime Row: type, comptime Columns: type, comptime mapped: bool
                 if (count == 0) return error.InvalidSql;
                 var built = try astBuilder.buildInsert(self.allocator, self.table, self.schema, names[0..count], vals[0..count], conflict, self.returningCols[0..self.returningCount], self.cases[0..self.caseCount], .{});
                 defer built.deinit();
-                return self.executeFn(self.connection, &built.stmt, &.{}, false);
+                return self.executeFn(self.connection, io, &built.stmt, &.{}, false);
             } else {
                 const colFields = @typeInfo(Columns).@"struct".fields;
                 var names: [colFields.len][]const u8 = undefined;
@@ -1392,7 +1392,7 @@ pub fn Builder(comptime Row: type, comptime Columns: type, comptime mapped: bool
                 if (count == 0) return error.InvalidSql;
                 var built = try astBuilder.buildInsert(self.allocator, self.table, self.schema, names[0..count], vals[0..count], conflict, self.returningCols[0..self.returningCount], self.cases[0..self.caseCount], .{});
                 defer built.deinit();
-                return self.executeFn(self.connection, &built.stmt, &.{}, false);
+                return self.executeFn(self.connection, io, &built.stmt, &.{}, false);
             }
         }
 
@@ -1495,18 +1495,18 @@ pub fn Builder(comptime Row: type, comptime Columns: type, comptime mapped: bool
             };
         }
 
-        pub fn fetch(self: *const Self) !if (isMapped) MappedResult else Result {
-            if (isMapped) return self.fetchMapped();
-            return self.fetchRaw();
+        pub fn fetch(self: *const Self, io: std.Io) !if (isMapped) MappedResult else Result {
+            if (isMapped) return self.fetchMapped(io);
+            return self.fetchRaw(io);
         }
 
-        fn fetchRaw(self: *const Self) !Result {
+        fn fetchRaw(self: *const Self, io: std.Io) !Result {
             if (self.subquery != null) {
                 const snapshot = snapshotSelect(self, true);
-                return execDerivedSnapshot(self.connection, self.derivedExecuteFn, self.allocator, &self.subquery.?, &snapshot);
+                return execDerivedSnapshot(self.connection, self.derivedExecuteFn, self.allocator, io, &self.subquery.?, &snapshot);
             }
             const snapshot = snapshotSelect(self, false);
-            return execSnapshot(self.connection, self.executeFn, self.allocator, &snapshot);
+            return execSnapshot(self.connection, self.executeFn, self.allocator, io, &snapshot);
         }
 
         pub const MappedResult = struct {
@@ -1535,16 +1535,16 @@ pub fn Builder(comptime Row: type, comptime Columns: type, comptime mapped: bool
             }
         };
 
-        fn fetchMapped(self: *const Self) !MappedResult {
-            var result = try self.fetchRaw();
+        fn fetchMapped(self: *const Self, io: std.Io) !MappedResult {
+            var result = try self.fetchRaw(io);
             defer result.deinit();
             const rows = try mapResultRows(Row, Columns, self.allocator, &result);
             return .{ .allocator = self.allocator, .rows = rows };
         }
 
-        pub fn fetchOne(self: Self) !if (isMapped) Row else Value {
+        pub fn fetchOne(self: Self, io: std.Io) !if (isMapped) Row else Value {
             if (isMapped) {
-                var two = try self.limit(2).fetchMapped();
+                var two = try self.limit(2).fetchMapped(io);
                 switch (two.rows.len) {
                     0 => {
                         two.deinit();
@@ -1562,16 +1562,16 @@ pub fn Builder(comptime Row: type, comptime Columns: type, comptime mapped: bool
                 }
             }
             if (self.projectionCount != 1 or self.allColumns) return error.InvalidSql;
-            var two = try self.limit(2).fetchRaw();
+            var two = try self.limit(2).fetchRaw(io);
             defer two.deinit();
             if (two.rows.len == 0) return error.NoRows;
             if (two.rows.len > 1) return error.TooManyRows;
             return try dupeValue(self.allocator, two.rows[0][0]);
         }
 
-        pub fn fetchOptional(self: Self) !if (isMapped) ?Row else ?Value {
+        pub fn fetchOptional(self: Self, io: std.Io) !if (isMapped) ?Row else ?Value {
             if (isMapped) {
-                var two = try self.limit(2).fetchMapped();
+                var two = try self.limit(2).fetchMapped(io);
                 switch (two.rows.len) {
                     0 => {
                         two.deinit();
@@ -1589,7 +1589,7 @@ pub fn Builder(comptime Row: type, comptime Columns: type, comptime mapped: bool
                 }
             }
             if (self.projectionCount != 1 or self.allColumns) return error.InvalidSql;
-            var two = try self.limit(2).fetchRaw();
+            var two = try self.limit(2).fetchRaw(io);
             defer two.deinit();
             if (two.rows.len == 0) return null;
             if (two.rows.len > 1) return error.TooManyRows;
@@ -1715,12 +1715,12 @@ pub fn CompoundBuilder(comptime Row: type, comptime Columns: type, comptime mapp
             }
         };
 
-        pub fn fetch(self: *const Self) !if (isMapped) MappedResult else Result {
-            if (isMapped) return self.fetchMapped();
-            return self.fetchRaw();
+        pub fn fetch(self: *const Self, io: std.Io) !if (isMapped) MappedResult else Result {
+            if (isMapped) return self.fetchMapped(io);
+            return self.fetchRaw(io);
         }
 
-        fn fetchRaw(self: *const Self) !Result {
+        fn fetchRaw(self: *const Self, io: std.Io) !Result {
             for (self.arms[0..self.armCount]) |snapshot| {
                 if (snapshot.orderCount != 0 or snapshot.limitValue != null or snapshot.offsetValue != null) return error.InvalidSql;
             }
@@ -1743,21 +1743,21 @@ pub fn CompoundBuilder(comptime Row: type, comptime Columns: type, comptime mapp
                 compoundOrders[compoundOrderCount] = .{ .column = ord.column.name, .descending = ord.descending };
                 compoundOrderCount += 1;
             }
-            const result = try self.compoundExecuteFn(self.connection, armInputs[0..self.armCount], self.ops[0..self.opCount], compoundOrders[0..compoundOrderCount], self.limitValue, self.offsetValue);
+            const result = try self.compoundExecuteFn(self.connection, io, armInputs[0..self.armCount], self.ops[0..self.opCount], compoundOrders[0..compoundOrderCount], self.limitValue, self.offsetValue);
             for (builts[0..count]) |*built| built.deinit();
             return result;
         }
 
-        fn fetchMapped(self: *const Self) !MappedResult {
-            var result = try self.fetchRaw();
+        fn fetchMapped(self: *const Self, io: std.Io) !MappedResult {
+            var result = try self.fetchRaw(io);
             defer result.deinit();
             const rows = try mapResultRows(Row, Columns, self.allocator, &result);
             return .{ .allocator = self.allocator, .rows = rows };
         }
 
-        pub fn fetchOne(self: Self) !if (isMapped) Row else Value {
+        pub fn fetchOne(self: Self, io: std.Io) !if (isMapped) Row else Value {
             if (isMapped) {
-                var two = try self.limit(2).fetchMapped();
+                var two = try self.limit(2).fetchMapped(io);
                 switch (two.rows.len) {
                     0 => {
                         two.deinit();
@@ -1777,7 +1777,7 @@ pub fn CompoundBuilder(comptime Row: type, comptime Columns: type, comptime mapp
             for (self.arms[0..self.armCount]) |arm| {
                 if (arm.allColumns or arm.projectionCount != 1) return error.InvalidSql;
             }
-            var two = try self.limit(2).fetchRaw();
+            var two = try self.limit(2).fetchRaw(io);
             defer two.deinit();
             if (two.rows.len == 0) return error.NoRows;
             if (two.rows.len > 1) return error.TooManyRows;
@@ -1785,9 +1785,9 @@ pub fn CompoundBuilder(comptime Row: type, comptime Columns: type, comptime mapp
             return try dupeValue(self.allocator, two.rows[0][0]);
         }
 
-        pub fn fetchOptional(self: Self) !if (isMapped) ?Row else ?Value {
+        pub fn fetchOptional(self: Self, io: std.Io) !if (isMapped) ?Row else ?Value {
             if (isMapped) {
-                var two = try self.limit(2).fetchMapped();
+                var two = try self.limit(2).fetchMapped(io);
                 switch (two.rows.len) {
                     0 => {
                         two.deinit();
@@ -1807,7 +1807,7 @@ pub fn CompoundBuilder(comptime Row: type, comptime Columns: type, comptime mapp
             for (self.arms[0..self.armCount]) |arm| {
                 if (arm.allColumns or arm.projectionCount != 1) return error.InvalidSql;
             }
-            var two = try self.limit(2).fetchRaw();
+            var two = try self.limit(2).fetchRaw(io);
             defer two.deinit();
             if (two.rows.len == 0) return null;
             if (two.rows.len > 1) return error.TooManyRows;
@@ -2143,15 +2143,15 @@ fn buildSnapshotSelect(allocator: std.mem.Allocator, snapshot: *const SelectSnap
     });
 }
 
-fn execSnapshot(connection: *anyopaque, executeFn: astBuilder.ExecFn, allocator: std.mem.Allocator, snapshot: *const SelectSnapshot) !Result {
+fn execSnapshot(connection: *anyopaque, executeFn: astBuilder.ExecFn, allocator: std.mem.Allocator, io: std.Io, snapshot: *const SelectSnapshot) !Result {
     var built = try buildSnapshotSelect(allocator, snapshot);
     defer built.deinit();
     var cteInputs: [8]astBuilder.CteInput = undefined;
     for (snapshot.ctes[0..snapshot.cteCount], 0..) |cte, index| cteInputs[index] = .{ .name = cte.name, .querySql = cte.base, .recursiveSql = cte.recursive };
-    return executeFn(connection, &built.stmt, cteInputs[0..snapshot.cteCount], snapshot.cteRecursive);
+    return executeFn(connection, io, &built.stmt, cteInputs[0..snapshot.cteCount], snapshot.cteRecursive);
 }
 
-fn execDerivedSnapshot(connection: *anyopaque, derivedExecuteFn: astBuilder.DerivedExecFn, allocator: std.mem.Allocator, sub: *const SubSnapshot, outer: *const SelectSnapshot) !Result {
+fn execDerivedSnapshot(connection: *anyopaque, derivedExecuteFn: astBuilder.DerivedExecFn, allocator: std.mem.Allocator, io: std.Io, sub: *const SubSnapshot, outer: *const SelectSnapshot) !Result {
     var outerBuilt = try buildSnapshotSelect(allocator, outer);
     defer outerBuilt.deinit();
     const subSelect = selectFromSub(sub);
@@ -2161,7 +2161,7 @@ fn execDerivedSnapshot(connection: *anyopaque, derivedExecuteFn: astBuilder.Deri
     for (sub.ctes[0..sub.cteCount], 0..) |cte, index| subCtes[index] = .{ .name = cte.name, .querySql = cte.base, .recursiveSql = cte.recursive };
     var outerCtes: [8]astBuilder.CteInput = undefined;
     for (outer.ctes[0..outer.cteCount], 0..) |cte, index| outerCtes[index] = .{ .name = cte.name, .querySql = cte.base, .recursiveSql = cte.recursive };
-    return derivedExecuteFn(connection, .{ .stmt = &subBuilt.stmt, .ctes = subCtes[0..sub.cteCount], .recursive = sub.cteRecursive }, .{ .stmt = &outerBuilt.stmt, .ctes = outerCtes[0..outer.cteCount], .recursive = outer.cteRecursive });
+    return derivedExecuteFn(connection, io, .{ .stmt = &subBuilt.stmt, .ctes = subCtes[0..sub.cteCount], .recursive = sub.cteRecursive }, .{ .stmt = &outerBuilt.stmt, .ctes = outerCtes[0..outer.cteCount], .recursive = outer.cteRecursive });
 }
 
 test "typed and dynamic builders share one engine" {

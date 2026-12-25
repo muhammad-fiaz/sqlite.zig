@@ -22,16 +22,13 @@ pub const maxImageBytes: usize = 256 * 1024 * 1024;
 
 /// Owned handle to one database file plus its cached geometry.
 ///
-/// Lifetime: created by `open`, released by `close`. The `threaded` IO
-/// context must outlive `file`; both are torn down in `close`, so no method
-/// may be called after `close`.
+/// Lifetime: created by `open`, released by `close`.
+/// No method may be called after `close`.
 pub const DatabaseFile = struct {
     /// Allocator for `path` and all caller-owned read buffers.
     allocator: std.mem.Allocator,
     /// Owned copy of the open path (also the base for the `-wal` path).
     path: []u8,
-    /// IO context backing `file`; destroyed on `close`.
-    threaded: Io.Threaded,
     /// Open OS file handle.
     file: Io.File,
     /// Validated page size (power of two, 512..32768).
@@ -54,24 +51,19 @@ pub const DatabaseFile = struct {
     /// table-leaf page. Otherwise the stored header is decoded and its page
     /// size validated (power of two, 512..`limits.max_page_size`); anything
     /// else returns `InvalidHeader`/`InvalidPageSize`. The returned struct
-    /// owns its path copy and IO context — call `close` exactly once.
-    pub fn open(allocator: std.mem.Allocator, path: []const u8) !DatabaseFile {
-        var threaded: Io.Threaded = .init(allocator, .{});
-        errdefer threaded.deinit();
-        const io = threaded.io();
-        const file = Io.Dir.cwd().openFile(io, path, .{ .mode = .read_write }) catch |err| switch (err) {
-            error.FileNotFound => try Io.Dir.cwd().createFile(io, path, .{ .read = true, .truncate = false }),
-            else => return err,
-        };
+    /// owns its path copy — call `close` exactly once.
+    pub fn open(allocator: std.mem.Allocator, io: Io, path: []const u8) !DatabaseFile {
+        const file = try Io.Dir.cwd().createFile(io, path, .{ .read = true, .truncate = false });
+        errdefer file.close(io);
         const ownedPath = try allocator.dupe(u8, path);
-        var result = DatabaseFile{ .allocator = allocator, .path = ownedPath, .threaded = threaded, .file = file, .pageSize = pageSizeDefault };
-        errdefer result.close();
+        errdefer allocator.free(ownedPath);
+        var result = DatabaseFile{ .allocator = allocator, .path = ownedPath, .file = file, .pageSize = pageSizeDefault };
         // Crash recovery first so the header we read reflects restored pages.
-        try result.recoverJournalIfNeeded();
+        try result.recoverJournalIfNeeded(io);
         // Sticky WAL: a non-empty `-wal` sidecar means the last session left
         // the database in WAL mode; reopen continues in WAL until checkpoint
         // / journal_mode=DELETE removes the sidecar.
-        if (try result.hasNonEmptyWal()) result.walEnabled = true;
+        if (try result.hasNonEmptyWal(io)) result.walEnabled = true;
         const stat = try file.stat(io);
         if (stat.size == 0) {
             var bytes: [headerSize]u8 = undefined;
@@ -98,11 +90,10 @@ pub const DatabaseFile = struct {
         return result;
     }
 
-    /// Releases the file handle, IO context, and owned path. Idempotent only
+    /// Releases the file handle and owned path. Idempotent only
     /// in the sense that it must be called exactly once per `open`.
-    pub fn close(self: *DatabaseFile) void {
-        self.file.close(self.threaded.io());
-        self.threaded.deinit();
+    pub fn close(self: *DatabaseFile, io: Io) void {
+        self.file.close(io);
         self.allocator.free(self.path);
     }
 
@@ -112,10 +103,9 @@ pub const DatabaseFile = struct {
     }
 
     /// Reads the whole `-journal` sidecar, or `null` when missing/empty.
-    fn readJournalSidecar(self: *DatabaseFile) !?[]u8 {
+    fn readJournalSidecar(self: *DatabaseFile, io: Io) !?[]u8 {
         const path = try self.journalPath();
         defer self.allocator.free(path);
-        const io = self.threaded.io();
         var journalFile = Io.Dir.cwd().openFile(io, path, .{ .mode = .read_write }) catch |err| switch (err) {
             error.FileNotFound => return null,
             else => return err,
@@ -134,8 +124,8 @@ pub const DatabaseFile = struct {
 
     /// Restores pages from a leftover journal (if any) and deletes it.
     /// Called once from `open` before the header is read.
-    fn recoverJournalIfNeeded(self: *DatabaseFile) !void {
-        const journalBytes = try self.readJournalSidecar() orelse return;
+    fn recoverJournalIfNeeded(self: *DatabaseFile, io: Io) !void {
+        const journalBytes = try self.readJournalSidecar(io) orelse return;
         defer self.allocator.free(journalBytes);
         const hdr = try journal.JournalHeader.decode(journalBytes);
         // Prefer the journal's page size over the default we were opened with.
@@ -143,21 +133,21 @@ pub const DatabaseFile = struct {
         const needPages: usize = hdr.pageCount;
         const needBytes = needPages * self.pageSize;
         if (needBytes > maxImageBytes) return error.InvalidJournal;
-        const stat = try self.file.stat(self.threaded.io());
+        const stat = try self.file.stat(io);
         const fileLen: usize = if (stat.size == 0) 0 else std.math.cast(usize, stat.size) orelse return error.InvalidJournal;
         var image = try self.allocator.alloc(u8, @max(needBytes, fileLen));
         defer self.allocator.free(image);
         if (fileLen > 0) {
-            _ = try self.file.readPositional(self.threaded.io(), &.{image[0..fileLen]}, 0);
+            _ = try self.file.readPositional(io, &.{image[0..fileLen]}, 0);
         }
         if (image.len < needBytes) return error.InvalidJournal;
         try journal.applyJournal(image, journalBytes);
         const restoredLen = needBytes;
-        try self.file.writePositionalAll(self.threaded.io(), image[0..restoredLen], 0);
-        try self.file.setLength(self.threaded.io(), restoredLen);
+        try self.file.writePositionalAll(io, image[0..restoredLen], 0);
+        try self.file.setLength(io, restoredLen);
         const path = try self.journalPath();
         defer self.allocator.free(path);
-        Io.Dir.cwd().deleteFile(self.threaded.io(), path) catch {};
+        try deleteFileIfExists(io, path);
     }
 
     /// Writes `bytes` as a crash-safe whole-image commit:
@@ -166,8 +156,7 @@ pub const DatabaseFile = struct {
     /// 3. fsync when requested,
     /// 4. delete the journal.
     /// On any failure before step 4 the journal remains for `open` recovery.
-    fn commitJournaledImage(self: *DatabaseFile, bytes: []u8, sync: bool) !void {
-        const io = self.threaded.io();
+    fn commitJournaledImage(self: *DatabaseFile, io: Io, bytes: []u8, sync: bool) !void {
         // Journal the old image only when there is something to protect.
         const stat = try self.file.stat(io);
         var journalBytes: ?[]u8 = null;
@@ -186,18 +175,13 @@ pub const DatabaseFile = struct {
                     defer self.allocator.free(jpath);
                     // Incomplete journal must not survive: recovery would
                     // fail closed on a truncated sidecar.
-                    var jf = Io.Dir.cwd().openFile(io, jpath, .{ .mode = .read_write }) catch |err| switch (err) {
-                        error.FileNotFound => try Io.Dir.cwd().createFile(io, jpath, .{ .read = true, .truncate = true }),
-                        else => return err,
-                    };
-                    errdefer {
-                        jf.close(io);
-                        Io.Dir.cwd().deleteFile(io, jpath) catch {};
-                    }
-                    try jf.writePositionalAll(io, journalBytes.?, 0);
-                    try jf.setLength(io, journalBytes.?.len);
-                    if (sync) try jf.sync(io);
+                    var jf = try Io.Dir.cwd().createFile(io, jpath, .{ .read = true, .truncate = false });
+                    const overwrite_result = overwriteFile(jf, io, journalBytes.?, sync);
                     jf.close(io);
+                    overwrite_result catch |err| {
+                        try deleteFileIfExists(io, jpath);
+                        return err;
+                    };
                 }
             }
         }
@@ -206,19 +190,25 @@ pub const DatabaseFile = struct {
             self.changeCounter +%= 1;
             std.mem.writeInt(u32, bytes[24..28], self.changeCounter, .big);
         }
-        try self.file.writePositionalAll(io, bytes, 0);
-        try self.file.setLength(io, bytes.len);
-        if (sync) try self.file.sync(io);
+        try overwriteFile(self.file, io, bytes, sync);
         // Commit point: journal gone means the new image is durable.
         if (journalBytes != null) {
             const jpath = try self.journalPath();
             defer self.allocator.free(jpath);
-            Io.Dir.cwd().deleteFile(io, jpath) catch {};
+            try deleteFileIfExists(io, jpath);
         }
         // Delete-mode commits rewrite the base image; any leftover `-wal`
         // from a prior WAL session is now stale and must not overlay this
         // newer base on the next open.
-        if (!self.walEnabled) self.deleteWal() catch {};
+        if (!self.walEnabled) try self.deleteWal(io);
+    }
+
+    /// Helper of `commitJournaledImage` that aggregates `std.Io.File`
+    /// methods' errors so they can be caught and handled together.
+    fn overwriteFile(file: std.Io.File, io: std.Io, content: []const u8, sync: bool) !void {
+        try file.writePositionalAll(io, content, 0);
+        try file.setLength(io, content.len);
+        if (sync) try file.sync(io);
     }
 
     /// Reads page `pageNumber` (1-based) into a fresh caller-owned buffer.
@@ -226,21 +216,21 @@ pub const DatabaseFile = struct {
     /// Rejects page 0 (would underflow the offset) and short reads (a file
     /// truncated mid-page is corruption, not a short page). The buffer is
     /// exactly `pageSize` bytes; the caller must free it.
-    pub fn readPage(self: *DatabaseFile, pageNumber: u32) ![]u8 {
+    pub fn readPage(self: *DatabaseFile, io: Io, pageNumber: u32) ![]u8 {
         if (pageNumber == 0) return error.InvalidHeader;
         const bytes = try self.allocator.alloc(u8, self.pageSize);
         errdefer self.allocator.free(bytes);
-        const n = try self.file.readPositional(self.threaded.io(), &.{bytes}, (@as(u64, pageNumber - 1) * self.pageSize));
+        const n = try self.file.readPositional(io, &.{bytes}, (@as(u64, pageNumber - 1) * self.pageSize));
         if (n != self.pageSize) return error.InvalidHeader;
         return bytes;
     }
 
     /// Writes exactly one page. Requires `bytes.len == pageSize` and a
     /// nonzero page number; anything else is a caller bug, failed closed.
-    pub fn writePage(self: *DatabaseFile, pageNumber: u32, bytes: []const u8) !void {
+    pub fn writePage(self: *DatabaseFile, io: Io, pageNumber: u32, bytes: []const u8) !void {
         if (pageNumber == 0) return error.InvalidHeader;
         if (bytes.len != self.pageSize) return error.InvalidPageSize;
-        try self.file.writePositionalAll(self.threaded.io(), bytes, (@as(u64, pageNumber - 1) * self.pageSize));
+        try self.file.writePositionalAll(io, bytes, (@as(u64, pageNumber - 1) * self.pageSize));
     }
 
     /// Reads `length` bytes at `offset` into a fresh caller-owned buffer.
@@ -248,11 +238,11 @@ pub const DatabaseFile = struct {
     /// Safety: `length` is capped at `maxImageBytes` so corrupt callers or
     /// lengths cannot force an unbounded allocation; short reads fail with
     /// `InvalidHeader`.
-    pub fn readBytes(self: *DatabaseFile, offset: u64, length: usize) ![]u8 {
+    pub fn readBytes(self: *DatabaseFile, io: Io, offset: u64, length: usize) ![]u8 {
         if (length > maxImageBytes) return error.InvalidHeader;
         const bytes = try self.allocator.alloc(u8, length);
         errdefer self.allocator.free(bytes);
-        const n = try self.file.readPositional(self.threaded.io(), &.{bytes}, offset);
+        const n = try self.file.readPositional(io, &.{bytes}, offset);
         if (n != length) return error.InvalidHeader;
         return bytes;
     }
@@ -262,13 +252,13 @@ pub const DatabaseFile = struct {
     /// Layout: 7-byte marker + u32 length at `headerSize`, then the payload.
     /// This is the pre-SQLite-image encoding kept for backward compatibility
     /// with existing `connection` payload paths; new data uses `writeImage`.
-    pub fn writePayload(self: *DatabaseFile, payload: []const u8) !void {
+    pub fn writePayload(self: *DatabaseFile, io: Io, payload: []const u8) !void {
         const marker = "ZIGSQL1";
         var prefix: [11]u8 = undefined;
         @memcpy(prefix[0..7], marker);
         std.mem.writeInt(u32, prefix[7..11], @intCast(payload.len), .big);
-        try self.file.writePositionalAll(self.threaded.io(), &prefix, headerSize);
-        try self.file.writePositionalAll(self.threaded.io(), payload, headerSize + prefix.len);
+        try self.file.writePositionalAll(io, &prefix, headerSize);
+        try self.file.writePositionalAll(io, payload, headerSize + prefix.len);
     }
 
     /// Reads the legacy payload region, or `null` when absent/unmarked.
@@ -277,26 +267,26 @@ pub const DatabaseFile = struct {
     /// mismatches (plain SQLite images take this path). A declared length
     /// that overruns the file is corruption (`InvalidHeader`), and lengths
     /// above `maxImageBytes` are rejected before allocating.
-    pub fn readPayload(self: *DatabaseFile) !?[]u8 {
-        const stat = try self.file.stat(self.threaded.io());
+    pub fn readPayload(self: *DatabaseFile, io: Io) !?[]u8 {
+        const stat = try self.file.stat(io);
         if (stat.size < headerSize + 11) return null;
         var prefix: [11]u8 = undefined;
-        const n = try self.file.readPositional(self.threaded.io(), &.{prefix[0..]}, headerSize);
+        const n = try self.file.readPositional(io, &.{prefix[0..]}, headerSize);
         if (n != prefix.len or !std.mem.eql(u8, prefix[0..7], "ZIGSQL1")) return null;
         const length = std.mem.readInt(u32, prefix[7..11], .big);
         if (length > maxImageBytes) return error.InvalidHeader;
         if (headerSize + prefix.len + length > stat.size) return error.InvalidHeader;
-        return try self.readBytes(headerSize + prefix.len, length);
+        return try self.readBytes(io, headerSize + prefix.len, length);
     }
 
     /// Reads the full database image with the WAL overlay applied.
     ///
     /// Returns a fresh caller-owned buffer (base image, or base + WAL merge).
     /// WAL validation failures surface as `InvalidWal` from `wal.apply`.
-    pub fn readImage(self: *DatabaseFile) ![]u8 {
-        const base = try self.readBaseImage();
+    pub fn readImage(self: *DatabaseFile, io: Io) ![]u8 {
+        const base = try self.readBaseImage(io);
         errdefer self.allocator.free(base);
-        if (try self.readWal()) |walBytes| {
+        if (try self.readWal(io)) |walBytes| {
             defer self.allocator.free(walBytes);
             const merged = try wal.apply(self.allocator, base, walBytes);
             self.allocator.free(base);
@@ -309,12 +299,12 @@ pub const DatabaseFile = struct {
     ///
     /// Capped at `maxImageBytes`: a corrupt/huge file size fails closed
     /// instead of forcing an unbounded allocation.
-    fn readBaseImage(self: *DatabaseFile) ![]u8 {
-        const stat = try self.file.stat(self.threaded.io());
+    fn readBaseImage(self: *DatabaseFile, io: Io) ![]u8 {
+        const stat = try self.file.stat(io);
         if (stat.size == 0) return error.InvalidHeader;
         const length: usize = std.math.cast(usize, stat.size) orelse return error.InvalidHeader;
         if (length > maxImageBytes) return error.InvalidHeader;
-        return self.readBytes(0, length);
+        return self.readBytes(io, 0, length);
     }
 
     /// Persists `bytes` as the new database image.
@@ -324,7 +314,7 @@ pub const DatabaseFile = struct {
     /// stamp is type-checked: passing read-only memory fails to compile
     /// instead of faulting at runtime. Routes to the WAL sidecar when
     /// `walEnabled`, else rewrites and truncates the base file.
-    pub fn writeImage(self: *DatabaseFile, bytes: []u8) !void {
+    pub fn writeImage(self: *DatabaseFile, io: Io, bytes: []u8) !void {
         if (bytes.len >= 44) std.mem.writeInt(u32, bytes[40..44], self.schemaVersion, .big);
         if (bytes.len >= 64) std.mem.writeInt(u32, bytes[60..64], self.userVersion, .big);
         if (bytes.len >= 72) std.mem.writeInt(u32, bytes[68..72], self.applicationId, .big);
@@ -333,17 +323,17 @@ pub const DatabaseFile = struct {
                 self.changeCounter +%= 1;
                 std.mem.writeInt(u32, bytes[24..28], self.changeCounter, .big);
             }
-            return self.writeWal(bytes);
+            return self.writeWal(io, bytes);
         }
         // Journal + commit-point delete for crash safety (no sync: the
         // connection's `synchronousLevel` drives `syncImage` when needed).
-        try self.commitJournaledImage(bytes, false);
+        try self.commitJournaledImage(io, bytes, false);
     }
 
     /// Re-writes `bytes` and forces an fsync (PRAGMA synchronous FULL).
     /// Same journal/commit protocol as `writeImage`, with a sync before the
     /// journal is removed so a power loss after return cannot lose the commit.
-    pub fn syncImage(self: *DatabaseFile, bytes: []u8) !void {
+    pub fn syncImage(self: *DatabaseFile, io: Io, bytes: []u8) !void {
         if (bytes.len >= 44) std.mem.writeInt(u32, bytes[40..44], self.schemaVersion, .big);
         if (bytes.len >= 64) std.mem.writeInt(u32, bytes[60..64], self.userVersion, .big);
         if (bytes.len >= 72) std.mem.writeInt(u32, bytes[68..72], self.applicationId, .big);
@@ -352,10 +342,10 @@ pub const DatabaseFile = struct {
                 self.changeCounter +%= 1;
                 std.mem.writeInt(u32, bytes[24..28], self.changeCounter, .big);
             }
-            try self.writeWal(bytes);
+            try self.writeWal(io, bytes);
             return;
         }
-        try self.commitJournaledImage(bytes, true);
+        try self.commitJournaledImage(io, bytes, true);
     }
 
     /// Cached PRAGMA user_version accessor (staged until `writeImage`).
@@ -395,17 +385,16 @@ pub const DatabaseFile = struct {
     /// frame count must divide the sidecar evenly; deeper checksum/salt
     /// validation happens inside `readImage`/`wal.apply`. Never partially
     /// applies: any validation error aborts before touching the base file.
-    pub fn checkpointWal(self: *DatabaseFile) !struct { busy: u32, log: u32, checkpointed: u32 } {
+    pub fn checkpointWal(self: *DatabaseFile, io: Io) !struct { busy: u32, log: u32, checkpointed: u32 } {
         if (!self.walEnabled) return .{ .busy = 0, .log = 0, .checkpointed = 0 };
-        const walBytes = try self.readWal() orelse return .{ .busy = 0, .log = 0, .checkpointed = 0 };
+        const walBytes = try self.readWal(io) orelse return .{ .busy = 0, .log = 0, .checkpointed = 0 };
         defer self.allocator.free(walBytes);
         if (walBytes.len < wal.headerSize) return error.InvalidWal;
         const framePageSize = std.mem.readInt(u32, walBytes[8..12], .big);
         if (framePageSize < 512 or framePageSize > 32768 or (framePageSize & (framePageSize - 1)) != 0 or (walBytes.len - wal.headerSize) % (wal.frameHeaderSize + framePageSize) != 0) return error.InvalidWal;
         const frames: u32 = @intCast((walBytes.len - wal.headerSize) / (wal.frameHeaderSize + framePageSize));
-        const merged = try self.readImage();
+        const merged = try self.readImage(io);
         defer self.allocator.free(merged);
-        const io = self.threaded.io();
         try self.file.writePositionalAll(io, merged, 0);
         try self.file.setLength(io, merged.len);
         const path = try self.walPath();
@@ -431,15 +420,15 @@ pub const DatabaseFile = struct {
 
     /// Merges any WAL content into the base file, disables WAL, and deletes
     /// the sidecar (missing sidecar is fine). Fails closed on corrupt WAL.
-    pub fn disableWal(self: *DatabaseFile) !void {
+    pub fn disableWal(self: *DatabaseFile, io: Io) !void {
         if (self.walEnabled) {
-            const merged = try self.readImage();
+            const merged = try self.readImage(io);
             defer self.allocator.free(merged);
             self.walEnabled = false;
-            try self.file.writePositionalAll(self.threaded.io(), merged, 0);
-            try self.file.setLength(self.threaded.io(), merged.len);
+            try self.file.writePositionalAll(io, merged, 0);
+            try self.file.setLength(io, merged.len);
         }
-        self.deleteWal() catch {};
+        try self.deleteWal(io);
     }
 
     /// Builds the owned `-wal` sidecar path (`path ++ "-wal"`).
@@ -453,10 +442,9 @@ pub const DatabaseFile = struct {
     ///
     /// Capped at `maxImageBytes` before allocating so a huge sidecar fails
     /// closed; short reads are corruption (`InvalidWal`).
-    fn readWal(self: *DatabaseFile) !?[]u8 {
+    fn readWal(self: *DatabaseFile, io: Io) !?[]u8 {
         const path = try self.walPath();
         defer self.allocator.free(path);
-        const io = self.threaded.io();
         var walFile = Io.Dir.cwd().openFile(io, path, .{ .mode = .read_write }) catch |err| switch (err) {
             error.FileNotFound => return null,
             else => return err,
@@ -474,10 +462,9 @@ pub const DatabaseFile = struct {
     }
 
     /// True when a non-empty `-wal` sidecar exists (sticky WAL detection).
-    fn hasNonEmptyWal(self: *DatabaseFile) !bool {
+    fn hasNonEmptyWal(self: *DatabaseFile, io: Io) !bool {
         const path = try self.walPath();
         defer self.allocator.free(path);
-        const io = self.threaded.io();
         var walFile = Io.Dir.cwd().openFile(io, path, .{ .mode = .read_only }) catch |err| switch (err) {
             error.FileNotFound => return false,
             else => return err,
@@ -488,44 +475,46 @@ pub const DatabaseFile = struct {
     }
 
     /// Encodes `image` as WAL frames and replaces the `-wal` sidecar.
-    fn writeWal(self: *DatabaseFile, image: []const u8) !void {
+    fn writeWal(self: *DatabaseFile, io: Io, image: []const u8) !void {
         const encoded = try wal.encodeImage(self.allocator, image, self.pageSize);
         defer self.allocator.free(encoded);
         const path = try self.walPath();
         defer self.allocator.free(path);
-        const io = self.threaded.io();
-        var walFile = Io.Dir.cwd().openFile(io, path, .{ .mode = .read_write }) catch |err| switch (err) {
-            error.FileNotFound => try Io.Dir.cwd().createFile(io, path, .{ .read = true, .truncate = true }),
-            else => return err,
-        };
+        var walFile = try Io.Dir.cwd().createFile(io, path, .{ .read = true, .truncate = false });
         defer walFile.close(io);
         try walFile.writePositionalAll(io, encoded, 0);
         try walFile.setLength(io, encoded.len);
     }
 
     /// Deletes the `-wal` sidecar (used after checkpoint/disable).
-    fn deleteWal(self: *DatabaseFile) !void {
+    fn deleteWal(self: *DatabaseFile, io: Io) !void {
         const path = try self.walPath();
         defer self.allocator.free(path);
-        try Io.Dir.cwd().deleteFile(self.threaded.io(), path);
+        try deleteFileIfExists(io, path);
+    }
+
+    fn deleteFileIfExists(io: Io, path: []const u8) !void {
+        return Io.Dir.cwd().deleteFile(io, path) catch |err| switch (err) {
+            error.FileNotFound => {},
+            else => |e| e,
+        };
     }
 };
 
 test "database file creates a SQLite header" {
+    const io = std.testing.io;
     const path = "sqlite_zig_file_test.db";
-    defer Io.Dir.cwd().deleteFile(std.testing.io, path) catch {};
-    var db = try DatabaseFile.open(std.testing.allocator, path);
-    defer db.close();
+    defer Io.Dir.cwd().deleteFile(io, path) catch {};
+    var db = try DatabaseFile.open(std.testing.allocator, io, path);
+    defer db.close(io);
     try std.testing.expectEqual(@as(usize, 4096), db.pageSize);
 }
 
 test "database file opens 65536 byte pages" {
+    const io = std.testing.io;
     const path = "sqlite_zig_file_64k_test.db";
-    defer Io.Dir.cwd().deleteFile(std.testing.io, path) catch {};
+    defer Io.Dir.cwd().deleteFile(io, path) catch {};
     // Craft a header-only file declaring 64K pages (stored as u16 1).
-    var threaded: Io.Threaded = .init(std.testing.allocator, .{});
-    defer threaded.deinit();
-    const io = threaded.io();
     {
         var raw = try Io.Dir.cwd().createFile(io, path, .{ .read = true, .truncate = true });
         defer raw.close(io);
@@ -533,17 +522,15 @@ test "database file opens 65536 byte pages" {
         (Header{ .pageSize = 65536 }).encode(&bytes);
         try raw.writePositionalAll(io, &bytes, 0);
     }
-    var db = try DatabaseFile.open(std.testing.allocator, path);
-    defer db.close();
+    var db = try DatabaseFile.open(std.testing.allocator, io, path);
+    defer db.close(io);
     try std.testing.expectEqual(@as(usize, 65536), db.pageSize);
 }
 
 test "database file rejects non power of two page sizes" {
+    const io = std.testing.io;
     const path = "sqlite_zig_file_badps_test.db";
-    defer Io.Dir.cwd().deleteFile(std.testing.io, path) catch {};
-    var threaded: Io.Threaded = .init(std.testing.allocator, .{});
-    defer threaded.deinit();
-    const io = threaded.io();
+    defer Io.Dir.cwd().deleteFile(io, path) catch {};
     {
         var raw = try Io.Dir.cwd().createFile(io, path, .{ .read = true, .truncate = true });
         defer raw.close(io);
@@ -553,46 +540,48 @@ test "database file rejects non power of two page sizes" {
         std.mem.writeInt(u16, bytes[16..18], 40000, .big);
         try raw.writePositionalAll(io, &bytes, 0);
     }
-    try std.testing.expectError(error.InvalidPageSize, DatabaseFile.open(std.testing.allocator, path));
+    try std.testing.expectError(error.InvalidPageSize, DatabaseFile.open(std.testing.allocator, io, path));
 }
 
 test "database file page zero and short reads fail closed" {
+    const io = std.testing.io;
     const path = "sqlite_zig_file_safety_test.db";
-    defer Io.Dir.cwd().deleteFile(std.testing.io, path) catch {};
-    var db = try DatabaseFile.open(std.testing.allocator, path);
-    defer db.close();
+    defer Io.Dir.cwd().deleteFile(io, path) catch {};
+    var db = try DatabaseFile.open(std.testing.allocator, io, path);
+    defer db.close(io);
     // Error: page numbers are 1-based; 0 would underflow the file offset.
-    try std.testing.expectError(error.InvalidHeader, db.readPage(0));
+    try std.testing.expectError(error.InvalidHeader, db.readPage(io, 0));
     var scratch: [4096]u8 = undefined;
-    try std.testing.expectError(error.InvalidHeader, db.writePage(0, &scratch));
+    try std.testing.expectError(error.InvalidHeader, db.writePage(io, 0, &scratch));
     // Error: short page writes are caller bugs, rejected before touching disk.
     var short: [100]u8 = undefined;
-    try std.testing.expectError(error.InvalidPageSize, db.writePage(1, &short));
+    try std.testing.expectError(error.InvalidPageSize, db.writePage(io, 1, &short));
     // Normal: page 1 round-trips byte-identically.
-    const page = try db.readPage(1);
+    const page = try db.readPage(io, 1);
     defer std.testing.allocator.free(page);
     try std.testing.expectEqual(db.pageSize, page.len);
-    try db.writePage(1, page);
+    try db.writePage(io, 1, page);
     // Boundary: oversized byte reads are rejected before allocating.
-    try std.testing.expectError(error.InvalidHeader, db.readBytes(0, maxImageBytes + 1));
+    try std.testing.expectError(error.InvalidHeader, db.readBytes(io, 0, maxImageBytes + 1));
     // Error: missing pages past EOF fail closed instead of short-reading.
-    try std.testing.expectError(error.InvalidHeader, db.readPage(0x7fffffff));
+    try std.testing.expectError(error.InvalidHeader, db.readPage(io, 0x7fffffff));
 }
 
 test "database file journal mode and version accessors" {
+    const io = std.testing.io;
     const path = "sqlite_zig_file_mode_test.db";
-    defer Io.Dir.cwd().deleteFile(std.testing.io, path) catch {};
+    defer Io.Dir.cwd().deleteFile(io, path) catch {};
     // WAL sidecar cleanup for hermetic reruns.
-    defer Io.Dir.cwd().deleteFile(std.testing.io, "sqlite_zig_file_mode_test.db-wal") catch {};
-    var db = try DatabaseFile.open(std.testing.allocator, path);
-    defer db.close();
+    defer Io.Dir.cwd().deleteFile(io, "sqlite_zig_file_mode_test.db-wal") catch {};
+    var db = try DatabaseFile.open(std.testing.allocator, io, path);
+    defer db.close(io);
     try std.testing.expectEqualStrings("delete", db.journalMode());
     db.enableWal();
     try std.testing.expectEqualStrings("wal", db.journalMode());
     // Normal: checkpoint with no WAL is a zeroed no-op.
-    const empty = try db.checkpointWal();
+    const empty = try db.checkpointWal(io);
     try std.testing.expectEqual(@as(u32, 0), empty.log);
-    try db.disableWal();
+    try db.disableWal(io);
     try std.testing.expectEqualStrings("delete", db.journalMode());
     // Normal: staged versions persist through the header stamp.
     db.setUserVersion(77);
@@ -604,10 +593,11 @@ test "database file journal mode and version accessors" {
 }
 
 test "writeImage stamps versions into the header image" {
+    const io = std.testing.io;
     const path = "sqlite_zig_file_stamp_test.db";
-    defer Io.Dir.cwd().deleteFile(std.testing.io, path) catch {};
-    var db = try DatabaseFile.open(std.testing.allocator, path);
-    defer db.close();
+    defer Io.Dir.cwd().deleteFile(io, path) catch {};
+    var db = try DatabaseFile.open(std.testing.allocator, io, path);
+    defer db.close(io);
     db.setUserVersion(0x01020304);
     db.setApplicationId(0x05060708);
     db.setSchemaVersion(0x090a0b0c);
@@ -615,35 +605,36 @@ test "writeImage stamps versions into the header image" {
     defer std.testing.allocator.free(image);
     @memset(image, 0);
     (Header{ .pageSize = 4096, .databaseSizePages = 1 }).encode(image[0..headerSize]);
-    try db.writeImage(image);
+    try db.writeImage(io, image);
     try std.testing.expectEqual(@as(u32, 0x090a0b0c), std.mem.readInt(u32, image[40..44], .big));
     try std.testing.expectEqual(@as(u32, 0x01020304), std.mem.readInt(u32, image[60..64], .big));
     try std.testing.expectEqual(@as(u32, 0x05060708), std.mem.readInt(u32, image[68..72], .big));
     // Change counter is stamped by commitJournaledImage (nonzero after write).
     try std.testing.expect(db.changeCounter >= 1);
     try std.testing.expectEqual(db.changeCounter, std.mem.readInt(u32, image[24..28], .big));
-    const stored = try db.readBytes(0, db.pageSize);
+    const stored = try db.readBytes(io, 0, db.pageSize);
     defer std.testing.allocator.free(stored);
     try std.testing.expectEqualSlices(u8, image, stored);
     // No leftover journal after a successful commit.
     const jpath = try db.journalPath();
     defer std.testing.allocator.free(jpath);
-    if (Io.Dir.cwd().openFile(db.threaded.io(), jpath, .{ .mode = .read_write })) |jf| {
-        jf.close(db.threaded.io());
+    if (Io.Dir.cwd().openFile(io, jpath, .{ .mode = .read_write })) |jf| {
+        jf.close(io);
         return error.JournalLeftBehind;
     } else |_| {}
 }
 
 test "writeImage increments change counter across commits" {
+    const io = std.testing.io;
     const path = "sqlite_zig_file_change_test.db";
-    defer Io.Dir.cwd().deleteFile(std.testing.io, path) catch {};
-    var db = try DatabaseFile.open(std.testing.allocator, path);
+    defer Io.Dir.cwd().deleteFile(io, path) catch {};
+    var db = try DatabaseFile.open(std.testing.allocator, io, path);
     const first = blk: {
         var image = try std.testing.allocator.alloc(u8, db.pageSize);
         defer std.testing.allocator.free(image);
         @memset(image, 0);
         (Header{ .pageSize = 4096, .databaseSizePages = 1 }).encode(image[0..headerSize]);
-        try db.writeImage(image);
+        try db.writeImage(io, image);
         break :blk db.changeCounter;
     };
     const second = blk: {
@@ -651,22 +642,23 @@ test "writeImage increments change counter across commits" {
         defer std.testing.allocator.free(image);
         @memset(image, 0);
         (Header{ .pageSize = 4096, .databaseSizePages = 1 }).encode(image[0..headerSize]);
-        try db.writeImage(image);
+        try db.writeImage(io, image);
         break :blk db.changeCounter;
     };
-    db.close();
+    db.close(io);
     try std.testing.expectEqual(first +% 1, second);
     // Reopen loads the persisted counter from the header.
-    var reopened = try DatabaseFile.open(std.testing.allocator, path);
-    defer reopened.close();
+    var reopened = try DatabaseFile.open(std.testing.allocator, io, path);
+    defer reopened.close(io);
     try std.testing.expectEqual(second, reopened.changeCounter);
 }
 
 test "leftover journal is recovered on open and deleted" {
+    const io = std.testing.io;
     const path = "sqlite_zig_file_journal_recover_test.db";
     const jpathBuf = "sqlite_zig_file_journal_recover_test.db-journal";
-    defer Io.Dir.cwd().deleteFile(std.testing.io, path) catch {};
-    defer Io.Dir.cwd().deleteFile(std.testing.io, jpathBuf) catch {};
+    defer Io.Dir.cwd().deleteFile(io, path) catch {};
+    defer Io.Dir.cwd().deleteFile(io, jpathBuf) catch {};
     // Build a two-page image, then simulate a crash: journal old pages,
     // write a mutated image, leave the journal on disk.
     const pageSize: usize = 4096;
@@ -675,42 +667,42 @@ test "leftover journal is recovered on open and deleted" {
     @memset(oldImage, 0x11);
     (Header{ .pageSize = 4096, .databaseSizePages = 2 }).encode(oldImage[0..headerSize]);
     {
-        var db = try DatabaseFile.open(std.testing.allocator, path);
+        var db = try DatabaseFile.open(std.testing.allocator, io, path);
         const seed = try std.testing.allocator.dupe(u8, oldImage);
         defer std.testing.allocator.free(seed);
-        try db.writeImage(seed);
-        db.close();
+        try db.writeImage(io, seed);
+        db.close(io);
     }
     // Simulate crash: write journal of current pages + corrupt base, keep journal.
     {
-        var db = try DatabaseFile.open(std.testing.allocator, path);
-        defer db.close();
-        const current = try db.readImage();
+        var db = try DatabaseFile.open(std.testing.allocator, io, path);
+        defer db.close(io);
+        const current = try db.readImage(io);
         defer std.testing.allocator.free(current);
         const jb = try journal.encodeJournal(std.testing.allocator, current, @intCast(pageSize), 99);
         defer std.testing.allocator.free(jb);
-        var jf = try Io.Dir.cwd().createFile(db.threaded.io(), jpathBuf, .{ .read = true, .truncate = true });
-        defer jf.close(db.threaded.io());
-        try jf.writePositionalAll(db.threaded.io(), jb, 0);
+        var jf = try Io.Dir.cwd().createFile(io, jpathBuf, .{ .read = true, .truncate = true });
+        defer jf.close(io);
+        try jf.writePositionalAll(io, jb, 0);
         // Mutate the base file (partial/failed write).
         const bad = try std.testing.allocator.alloc(u8, pageSize * 2);
         defer std.testing.allocator.free(bad);
         @memset(bad, 0xEE);
-        try db.file.writePositionalAll(db.threaded.io(), bad, 0);
-        try db.file.setLength(db.threaded.io(), bad.len);
+        try db.file.writePositionalAll(io, bad, 0);
+        try db.file.setLength(io, bad.len);
     }
     // Reopen: recovery restores journaled pages and removes the journal.
     {
-        var db = try DatabaseFile.open(std.testing.allocator, path);
-        defer db.close();
-        const restored = try db.readImage();
+        var db = try DatabaseFile.open(std.testing.allocator, io, path);
+        defer db.close(io);
+        const restored = try db.readImage(io);
         defer std.testing.allocator.free(restored);
         try std.testing.expectEqual(@as(u8, 0x11), restored[pageSize]);
         try std.testing.expectEqualSlices(u8, @as([]const u8, "SQLite format 3\x00"), restored[0..16]);
     }
     // Journal is gone after successful recovery.
-    if (Io.Dir.cwd().openFile(std.testing.io, jpathBuf, .{ .mode = .read_write })) |jf| {
-        jf.close(std.testing.io);
+    if (Io.Dir.cwd().openFile(io, jpathBuf, .{ .mode = .read_write })) |jf| {
+        jf.close(io);
         return error.JournalLeftBehind;
     } else |_| {}
 }

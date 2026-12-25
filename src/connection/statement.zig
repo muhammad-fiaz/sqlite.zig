@@ -20,9 +20,9 @@ pub const Statement = struct {
     /// are BORROWED from the `bind` caller — never freed here.
     parameters: std.ArrayList(Value),
     /// Borrowed write executor: runs `sql` with the current parameters.
-    executeFn: *const fn (*anyopaque, []const u8, []const Value) anyerror!void,
+    executeFn: *const fn (*anyopaque, std.Io, []const u8, []const Value) anyerror!void,
     /// Borrowed read executor: returns an owned `Result` (caller deinits).
-    queryFn: *const fn (*anyopaque, []const u8, []const Value) anyerror!Result,
+    queryFn: *const fn (*anyopaque, std.Io, []const u8, []const Value) anyerror!Result,
     /// Finalize guard. Set by `finalize`; makes a second call a safe no-op.
     /// Defaults to false so existing struct literals keep compiling.
     finalized: bool = false,
@@ -39,14 +39,14 @@ pub const Statement = struct {
 
     /// Execute as a write with the current bindings. Borrowed payloads must
     /// still be alive. Propagates engine errors.
-    pub fn step(self: *Statement) !void {
-        return self.executeFn(self.connection, self.sql, self.parameters.items);
+    pub fn step(self: *Statement, io: std.Io) !void {
+        return self.executeFn(self.connection, io, self.sql, self.parameters.items);
     }
 
     /// Execute as a read with the current bindings. Returns an owned `Result`
     /// the caller must `deinit`. Borrowed payloads must still be alive.
-    pub fn query(self: *Statement) !Result {
-        return self.queryFn(self.connection, self.sql, self.parameters.items);
+    pub fn query(self: *Statement, io: std.Io) !Result {
+        return self.queryFn(self.connection, io, self.sql, self.parameters.items);
     }
 
     /// Clear all bindings for reuse, keeping capacity. `sql` is untouched.

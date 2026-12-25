@@ -3,10 +3,14 @@ const std = @import("std");
 const sqlite = @import("sqlite");
 
 pub fn main() !void {
-    var db = try sqlite.open(std.heap.page_allocator, "example_48.db");
-    defer db.close();
+    var ioInstance: std.Io.Threaded = .init(std.heap.page_allocator, .{});
+    defer ioInstance.deinit();
+    const io = ioInstance.io();
+    var db = try sqlite.open(std.heap.page_allocator, io, "example_48.db");
+    defer db.close(io) catch unreachable;
 
     var setup = try db.exec(
+        io,
         "DROP TABLE IF EXISTS raw_dsl_items;" ++
             "CREATE TABLE raw_dsl_items (id INTEGER, name TEXT);" ++
             "INSERT INTO raw_dsl_items VALUES (1, 'Alice'), (2, 'Bob');",
@@ -21,7 +25,7 @@ pub fn main() !void {
     var rows = try items
         .select(.{ id, name })
         .where(id.gte(2))
-        .fetch();
+        .fetch(io);
 
     defer rows.deinit();
 

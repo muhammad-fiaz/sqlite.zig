@@ -520,7 +520,7 @@ pub fn UpsertBuilder(comptime Row: type, comptime Columns: type) type {
             if (self.setCount == 0) return error.InvalidSql;
         }
 
-        pub fn insert(self: Self, row: anytype) !Result {
+        pub fn insert(self: Self, io: std.Io, row: anytype) !Result {
             if (self.action == .none) return error.InvalidSql;
             const conflict: ast.ConflictPolicy = switch (self.action) {
                 .nothing => .ignore,
@@ -554,7 +554,7 @@ pub fn UpsertBuilder(comptime Row: type, comptime Columns: type) type {
                     .caseWhens = self.caseWhens[0..self.caseWhenCount],
                 });
                 defer built.deinit();
-                return self.executeFn(self.connection, &built.stmt, &.{}, false);
+                return self.executeFn(self.connection, io, &built.stmt, &.{}, false);
             } else {
                 const colFields = @typeInfo(Columns).@"struct".fields;
                 var names: [colFields.len][]const u8 = undefined;
@@ -577,7 +577,7 @@ pub fn UpsertBuilder(comptime Row: type, comptime Columns: type) type {
                     .caseWhens = self.caseWhens[0..self.caseWhenCount],
                 });
                 defer built.deinit();
-                return self.executeFn(self.connection, &built.stmt, &.{}, false);
+                return self.executeFn(self.connection, io, &built.stmt, &.{}, false);
             }
         }
     };
@@ -720,17 +720,17 @@ pub const Mutation = struct {
         return copy;
     }
 
-    pub fn execute(self: Mutation) !Result {
+    pub fn execute(self: Mutation, io: std.Io) !Result {
         if (self.operation == .update) {
             const fromSpec: ?ast.UpdateFrom = if (self.fromTable) |source| .{ .table = source, .tableSchema = self.fromSchema, .leftTable = self.fromLeft.table, .leftColumn = self.fromLeft.name, .rightTable = self.fromRight.table, .rightColumn = self.fromRight.name } else null;
             var built = try astBuilder.buildUpdate(self.allocator, self.table, self.schema, self.setNames[0..self.setCount], self.setValues[0..self.setCount], self.conditions[0..self.conditionCount], self.returningCols[0..self.returningCount], self.cases[0..self.caseCount], self.caseWhens[0..self.caseWhenCount], fromSpec);
             defer built.deinit();
-            return self.executeFn(self.connection, &built.stmt, &.{}, false);
+            return self.executeFn(self.connection, io, &built.stmt, &.{}, false);
         } else {
             if (self.fromTable != null) return error.InvalidSql;
             var built = try astBuilder.buildDelete(self.allocator, self.table, self.schema, self.conditions[0..self.conditionCount], self.returningCols[0..self.returningCount], self.cases[0..self.caseCount], self.caseWhens[0..self.caseWhenCount]);
             defer built.deinit();
-            return self.executeFn(self.connection, &built.stmt, &.{}, false);
+            return self.executeFn(self.connection, io, &built.stmt, &.{}, false);
         }
     }
 };

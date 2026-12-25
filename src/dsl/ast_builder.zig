@@ -22,18 +22,18 @@ pub const CteInput = struct { name: []const u8, querySql: []const u8, recursiveS
 /// Executor hook for one lowered statement. `connection` is the opaque live
 /// connection; `ctes`/`recursive` carry the query's CTE inputs. Returns an
 /// owned `Result` the caller must `deinit`.
-pub const ExecFn = *const fn (*anyopaque, *const ast.Statement, []const CteInput, bool) anyerror!Result;
+pub const ExecFn = *const fn (*anyopaque, std.Io, *const ast.Statement, []const CteInput, bool) anyerror!Result;
 
 /// One compound arm: borrowed statement plus borrowed CTE inputs.
 pub const CompoundArm = struct { stmt: *const ast.Statement, ctes: []const CteInput, recursive: bool };
 
 /// Executor hook for UNION/INTERSECT/EXCEPT over borrowed arms. Returns an
 /// owned `Result` the caller must `deinit`.
-pub const CompoundExecFn = *const fn (*anyopaque, []const CompoundArm, []const ast.CompoundOp, []const ast.Order, ?usize, ?usize) anyerror!Result;
+pub const CompoundExecFn = *const fn (*anyopaque, std.Io, []const CompoundArm, []const ast.CompoundOp, []const ast.Order, ?usize, ?usize) anyerror!Result;
 
 /// Executor hook for derived-table queries (borrowed sub + outer arms).
 /// Returns an owned `Result` the caller must `deinit`.
-pub const DerivedExecFn = *const fn (*anyopaque, sub: CompoundArm, outer: CompoundArm) anyerror!Result;
+pub const DerivedExecFn = *const fn (*anyopaque, std.Io, sub: CompoundArm, outer: CompoundArm) anyerror!Result;
 
 /// DSL-level join kind; mapped 1:1 onto `ast.JoinKind` by `mapJoinKind`.
 pub const JoinKind = enum { inner, left, right, full, cross };

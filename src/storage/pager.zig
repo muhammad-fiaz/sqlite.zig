@@ -57,10 +57,10 @@ pub const Pager = struct {
     /// Page 0 is rejected; reads past EOF fail with `InvalidHeader` via the
     /// file layer. Repeated calls return the same buffer (pointer-stable
     /// until `deinit`).
-    pub fn get(self: *Pager, pageNumber: u32) ![]u8 {
+    pub fn get(self: *Pager, io: std.Io, pageNumber: u32) ![]u8 {
         if (pageNumber == 0) return error.InvalidHeader;
         if (self.pages.get(pageNumber)) |page| return page;
-        const page = try self.file.readPage(pageNumber);
+        const page = try self.file.readPage(io, pageNumber);
         try self.pages.put(pageNumber, page);
         if (pageNumber > self.pageCount) self.pageCount = pageNumber;
         return page;
@@ -123,11 +123,11 @@ pub const Pager = struct {
     /// Dirty numbers with no cached image are skipped (defensive: can only
     /// happen if a caller marked a never-fetched page). Capacity is retained
     /// for the next transaction.
-    pub fn flush(self: *Pager) !void {
+    pub fn flush(self: *Pager, io: std.Io) !void {
         var iterator = self.dirty.keyIterator();
         while (iterator.next()) |pageNumber| {
             if (self.pages.get(pageNumber.*)) |pageData| {
-                try self.file.writePage(pageNumber.*, pageData);
+                try self.file.writePage(io, pageNumber.*, pageData);
             }
         }
         self.dirty.clearRetainingCapacity();
@@ -140,25 +140,27 @@ pub const Pager = struct {
 };
 
 test "pager caches and flushes a page" {
+    const io = std.testing.io;
     const path = "sqlite_zig_pager_test.db";
-    std.Io.Dir.cwd().deleteFile(std.testing.io, path) catch {};
-    defer std.Io.Dir.cwd().deleteFile(std.testing.io, path) catch {};
-    var file = try DatabaseFile.open(std.testing.allocator, path);
-    defer file.close();
+    std.Io.Dir.cwd().deleteFile(io, path) catch {};
+    defer std.Io.Dir.cwd().deleteFile(io, path) catch {};
+    var file = try DatabaseFile.open(std.testing.allocator, io, path);
+    defer file.close(io);
     var pager = Pager.init(std.testing.allocator, &file);
     defer pager.deinit();
-    const page = try pager.get(1);
+    const page = try pager.get(io, 1);
     page[100] = 0x0d;
     try pager.markDirty(1);
-    try pager.flush();
+    try pager.flush(io);
 }
 
 test "pager allocates and frees pages" {
+    const io = std.testing.io;
     const path = "sqlite_zig_pager_alloc_test.db";
-    std.Io.Dir.cwd().deleteFile(std.testing.io, path) catch {};
-    defer std.Io.Dir.cwd().deleteFile(std.testing.io, path) catch {};
-    var file = try DatabaseFile.open(std.testing.allocator, path);
-    defer file.close();
+    std.Io.Dir.cwd().deleteFile(io, path) catch {};
+    defer std.Io.Dir.cwd().deleteFile(io, path) catch {};
+    var file = try DatabaseFile.open(std.testing.allocator, io, path);
+    defer file.close(io);
     var pager = Pager.init(std.testing.allocator, &file);
     defer pager.deinit();
 
@@ -173,40 +175,42 @@ test "pager allocates and frees pages" {
 }
 
 test "pager rejects page zero and missing pages without panic" {
+    const io = std.testing.io;
     const path = "sqlite_zig_pager_safety_test.db";
-    std.Io.Dir.cwd().deleteFile(std.testing.io, path) catch {};
-    defer std.Io.Dir.cwd().deleteFile(std.testing.io, path) catch {};
-    var file = try DatabaseFile.open(std.testing.allocator, path);
-    defer file.close();
+    std.Io.Dir.cwd().deleteFile(io, path) catch {};
+    defer std.Io.Dir.cwd().deleteFile(io, path) catch {};
+    var file = try DatabaseFile.open(std.testing.allocator, io, path);
+    defer file.close(io);
     var pager = Pager.init(std.testing.allocator, &file);
     defer pager.deinit();
     // Error: page numbers are 1-based throughout the pager and file layers.
-    try std.testing.expectError(error.InvalidHeader, pager.get(0));
+    try std.testing.expectError(error.InvalidHeader, pager.get(io, 0));
     try std.testing.expectError(error.InvalidHeader, pager.freePage(0));
     // Error: unbacked pages past EOF fail closed instead of short-reading.
-    try std.testing.expectError(error.InvalidHeader, pager.get(0x00ffffff));
+    try std.testing.expectError(error.InvalidHeader, pager.get(io, 0x00ffffff));
     // Normal: cache identity — the same page returns the same buffer.
-    const first = try pager.get(1);
-    const second = try pager.get(1);
+    const first = try pager.get(io, 1);
+    const second = try pager.get(io, 1);
     try std.testing.expectEqual(first.ptr, second.ptr);
     try std.testing.expectEqual(@as(u32, 1), pager.dbPageCount());
     // Normal: flushing with nothing dirty is a no-op.
-    try pager.flush();
+    try pager.flush(io);
     // Normal: marking a never-fetched page dirty flushes safely (skipped).
     try pager.markDirty(9);
-    try pager.flush();
+    try pager.flush(io);
 }
 
 test "pager zeroes recycled pages so no stale data leaks" {
+    const io = std.testing.io;
     const path = "sqlite_zig_pager_zero_test.db";
-    std.Io.Dir.cwd().deleteFile(std.testing.io, path) catch {};
-    defer std.Io.Dir.cwd().deleteFile(std.testing.io, path) catch {};
-    var file = try DatabaseFile.open(std.testing.allocator, path);
-    defer file.close();
+    std.Io.Dir.cwd().deleteFile(io, path) catch {};
+    defer std.Io.Dir.cwd().deleteFile(io, path) catch {};
+    var file = try DatabaseFile.open(std.testing.allocator, io, path);
+    defer file.close(io);
     var pager = Pager.init(std.testing.allocator, &file);
     defer pager.deinit();
     const p2 = try pager.allocatePage();
-    const image = try pager.get(p2);
+    const image = try pager.get(io, p2);
     @memset(image, 0xab);
     try pager.markDirty(p2);
     try pager.freePage(p2);
@@ -214,16 +218,17 @@ test "pager zeroes recycled pages so no stale data leaks" {
     for (image) |b| try std.testing.expectEqual(@as(u8, 0), b);
     const recycled = try pager.allocatePage();
     try std.testing.expectEqual(p2, recycled);
-    const fresh = try pager.get(recycled);
+    const fresh = try pager.get(io, recycled);
     for (fresh) |b| try std.testing.expectEqual(@as(u8, 0), b);
 }
 
 test "pager rejects double free instead of aliasing pages" {
+    const io = std.testing.io;
     const path = "sqlite_zig_pager_double_free_test.db";
-    std.Io.Dir.cwd().deleteFile(std.testing.io, path) catch {};
-    defer std.Io.Dir.cwd().deleteFile(std.testing.io, path) catch {};
-    var file = try DatabaseFile.open(std.testing.allocator, path);
-    defer file.close();
+    std.Io.Dir.cwd().deleteFile(io, path) catch {};
+    defer std.Io.Dir.cwd().deleteFile(io, path) catch {};
+    var file = try DatabaseFile.open(std.testing.allocator, io, path);
+    defer file.close(io);
     var pager = Pager.init(std.testing.allocator, &file);
     defer pager.deinit();
     const p2 = try pager.allocatePage();
